@@ -1,0 +1,59 @@
+name: refund-agent
+
+services:
+  db:
+    image: postgres:18-trixie
+    environment:
+      POSTGRES_DB: refund
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make up}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run make up}
+      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:?run make up}
+    volumes:
+      - db:/var/lib/postgresql
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # Over TCP: the temporary server that runs init.sql only listens on a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "refund"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Each service migrates and seeds its own schema before it starts serving.
+  api:
+    build: {context: ., target: service}
+    command: >
+      sh -c "alembic -n app upgrade head
+      && python -m refund_agent.app.seed
+      && exec uvicorn refund_agent.app.api:app --host 0.0.0.0 --port 8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://app:${APP_DB_PASSWORD}@db/refund
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: {db: {condition: service_healthy}}
+    healthcheck: &healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  payments:
+    build: {context: ., target: service}
+    command: >
+      sh -c "alembic -n payments upgrade head
+      && python -m refund_agent.payments.seed
+      && exec uvicorn refund_agent.payments.api:app --host 0.0.0.0 --port 8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD}@db/refund
+    depends_on: {db: {condition: service_healthy}}
+    healthcheck: *healthcheck
+
+  # Only started by `make test`.
+  test:
+    build: {context: ., target: test}
+    profiles: [test]
+    environment:
+      APP_TEST_DATABASE_URL: postgresql+psycopg://app:${APP_DB_PASSWORD}@db/refund_test
+      PAYMENTS_TEST_DATABASE_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD}@db/refund_test
+    depends_on: {db: {condition: service_healthy}}
+
+volumes:
+  db:

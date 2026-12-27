@@ -1,0 +1,10 @@
+.env
+.env.*
+.git
+.claude/
+.venv/
+refund-agent-spec.md
+**/__pycache__
+.pytest_cache
+node_modules
+!.env.example

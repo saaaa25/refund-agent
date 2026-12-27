@@ -1,0 +1,8 @@
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      # Uses the gitleaks binary on PATH and fails if it is missing.
+      - id: gitleaks-system
+        # gitleaks scans the staged diff itself and rejects file arguments.
+        pass_filenames: false
