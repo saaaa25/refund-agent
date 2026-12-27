@@ -29,12 +29,26 @@ def ticket_id(app_conn):
 
 
 def add_decision(conn, ticket_id, **values):
-    row = {"ticket_id": ticket_id, "outcome": "refund", "amount_cents": 500, "policy_refs": [], "reason": "r"}
+    row = {
+        "ticket_id": ticket_id,
+        "outcome": "refund",
+        "amount_cents": 500,
+        "item_ids": [1],
+        "policy_refs": [],
+        "reason": "r",
+    }
     return conn.scalar(insert(Decision).values(row | values).returning(Decision.id))
 
 
 def intent(ticket_id, **values):
-    row = {"ticket_id": ticket_id, "order_id": 1, "amount_cents": 500, "idempotency_key": "k", "status": "pending"}
+    row = {
+        "ticket_id": ticket_id,
+        "order_id": 1,
+        "item_ids": [1],
+        "amount_cents": 500,
+        "idempotency_key": "k",
+        "status": "pending",
+    }
     return insert(RefundIntent).values(row | values)
 
 
@@ -87,6 +101,17 @@ def test_decision_amount_fits_outcome(app_conn, ticket_id, outcome, amount, vali
     else:
         with pytest.raises(IntegrityError, match="ck_decisions_amount"):
             add_decision(app_conn, ticket_id, outcome=outcome, amount_cents=amount)
+
+
+def test_refund_names_its_items(app_conn, ticket_id):
+    add_decision(app_conn, ticket_id, outcome="ask_customer", amount_cents=None, item_ids=[])
+    with pytest.raises(IntegrityError, match="ck_decisions_items"):
+        add_decision(app_conn, ticket_id, item_ids=[])
+
+
+def test_refund_intent_names_its_items(app_conn, ticket_id):
+    with pytest.raises(IntegrityError, match="ck_refund_intents_items"):
+        app_conn.execute(intent(ticket_id, item_ids=[]))
 
 
 def test_succeeded_intent_needs_a_payment_reference(app_conn, ticket_id):

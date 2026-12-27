@@ -26,6 +26,7 @@ class Base(DeclarativeBase):
         int: BigInteger,
         str: Text,
         datetime: DateTime(timezone=True),
+        list[int]: ARRAY(BigInteger),
         list[str]: ARRAY(Text),
         dict[str, Any]: JSONB,
     }
@@ -121,11 +122,13 @@ class Decision(Base):
             name="amount",
         ),
         CheckConstraint("outcome IN ('refund', 'refuse', 'ask_customer', 'escalate')", name="outcome"),
+        CheckConstraint("outcome <> 'refund' OR cardinality(item_ids) > 0", name="items"),
     )
     id: Mapped[int] = generated_id()
     ticket_id: Mapped[int] = mapped_column(ForeignKey("app.tickets.id"), index=True)
     outcome: Mapped[str]
     amount_cents: Mapped[int | None]
+    item_ids: Mapped[list[int]]
     policy_refs: Mapped[list[str]]
     reason: Mapped[str]
     created_at: Mapped[datetime] = now_column()
@@ -146,12 +149,14 @@ class RefundIntent(Base):
     __tablename__ = "refund_intents"
     __table_args__ = (
         CheckConstraint("amount_cents > 0", name="amount"),
+        CheckConstraint("cardinality(item_ids) > 0", name="items"),
         CheckConstraint("status IN ('pending', 'succeeded', 'failed')", name="status"),
         CheckConstraint("(status = 'succeeded') = (payment_ref IS NOT NULL)", name="payment_ref"),
     )
     id: Mapped[int] = generated_id()
     ticket_id: Mapped[int] = mapped_column(ForeignKey("app.tickets.id"), index=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("app.orders.id"), index=True)
+    item_ids: Mapped[list[int]]
     amount_cents: Mapped[int]
     idempotency_key: Mapped[str] = mapped_column(unique=True)
     status: Mapped[str]

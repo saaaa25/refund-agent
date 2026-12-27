@@ -3,8 +3,8 @@
 Handles a customer's refund request from message to outcome. The goal: the process can be
 killed at any point and no refund is ever paid twice.
 
-**Status:** milestone 1 of 9. The database schemas, seed data and service skeletons exist.
-The agent does not process refunds yet.
+**Status:** milestone 2 of 9. The mock payments service pays refunds and refuses to pay one
+twice. The agent that decides on refunds does not exist yet.
 
 Everything runs locally with fictional data. No real payment provider is involved.
 

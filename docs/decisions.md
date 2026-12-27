@@ -26,3 +26,21 @@ outside the return window as intended. They age after that; `make reset` renews 
 
 **Tests use a separate database** (`refund_test`) and refuse to run against any other, because
 they drop their schemas.
+
+**The idempotency key covers the order and items, not the amount.** Asking for the same items
+with another amount collides with the first request (409) instead of passing as a new refund.
+
+**One lock, then check.** `payments` locks the order's charge row before it looks at anything
+else, so refunds of one order run one at a time. It then writes the refund and checks the total
+in the same transaction; a rejection rolls all of it back. Unique keys catch the one race the
+lock cannot see: the same key used for two different orders at once.
+
+**Rejections carry a code.** `idempotency_key_reused`, `item_already_refunded` and
+`exceeds_amount_paid` are 409, `unknown_order` is 404. A caller can tell these apart from a
+timeout, which means "unknown" and must be retried with the same key.
+
+**`payments` does not know which items belong to an order.** Its data model has no such table.
+The agent must check that before calling.
+
+**Decisions and refund intents store `item_ids`.** This adds to the spec's data model: a reviewer
+sees which items they approve, and a retry after a crash sends the same ones.
