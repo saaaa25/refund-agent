@@ -44,3 +44,31 @@ The agent must check that before calling.
 
 **Decisions and refund intents store `item_ids`.** This adds to the spec's data model: a reviewer
 sees which items they approve, and a retry after a crash sends the same ones.
+
+**The rules engine is a pure function.** `decide` takes the claim, the order facts, the rules and
+a clock, and returns an outcome and amount. It uses no model and no database, so every rule and
+boundary is tested in milliseconds.
+
+**Days are calendar days in UTC.** Day 30 lasts until midnight. This favors the customer by a few
+hours compared with counting 30 x 24 hours.
+
+**Checks run in a fixed order:** unclear request, not delivered, return window, already refunded or
+final sale, opened, then limit. Repeated refunds are checked last and override everything except a
+question, so the reviewer sees what policy would have said. The customer is never asked something
+whose answer cannot change the outcome.
+
+**Gaps in the spec's table, filled on the safe side.** An order not yet delivered escalates. So does
+a request where only some items qualify. A missing package proposes the full price plus shipping.
+The confidence threshold (0.8) is a starting value, to be checked on the development cases in the
+evaluation milestone.
+
+**Shipping is refunded once.** The amount is capped at what is left of the order's payment.
+
+**A pending refund counts as refunded.** After a timeout the money may already have moved, so the
+rules assume it did. Only a `failed` intent is ignored.
+
+**`refund_intents` has a `created_at`.** This adds to the spec's data model: the rule about 3 refunds
+in 90 days needs a date.
+
+**Someone else's order looks like a missing order.** The lookup returns nothing in both cases, so the
+agent cannot reveal that an order number exists.

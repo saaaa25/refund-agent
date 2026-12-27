@@ -39,10 +39,29 @@ ORDERS = [
     # Marked delivered: for "my package never arrived".
     {"id": 1008, "customer_id": 4, "shipping_cents": 300, "delivered_days_ago": 2,
      "items": [_item(9, "Phone case", 1900)]},
+    # A normal request from a customer who already had three refunds.
     {"id": 1009, "customer_id": 5, "shipping_cents": 500, "delivered_days_ago": 20,
      "items": [_item(10, "Steel water bottle", 2400)]},
+    # That customer's refunded orders.
+    {"id": 901, "customer_id": 5, "shipping_cents": 300, "delivered_days_ago": 60,
+     "items": [_item(11, "Picture frame", 1600)]},
+    {"id": 902, "customer_id": 5, "shipping_cents": 300, "delivered_days_ago": 45,
+     "items": [_item(12, "Tea towel set", 1400)]},
+    {"id": 903, "customer_id": 5, "shipping_cents": 300, "delivered_days_ago": 30,
+     "items": [_item(13, "Glass carafe", 2100)]},
+]
+
+# Fully refunded as damaged. Ids are negative so that they never meet a generated one.
+PAST_REFUNDS = [
+    {"id": -1, "order_id": 901, "refunded_days_ago": 55},
+    {"id": -2, "order_id": 902, "refunded_days_ago": 40},
+    {"id": -3, "order_id": 903, "refunded_days_ago": 25},
 ]
 
 
 def paid_cents(order) -> int:
     return order["shipping_cents"] + sum(item["price_cents"] for item in order["items"])
+
+
+def refunded_order(refund) -> dict:
+    return next(order for order in ORDERS if order["id"] == refund["order_id"])

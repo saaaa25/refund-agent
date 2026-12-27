@@ -161,6 +161,7 @@ class RefundIntent(Base):
     idempotency_key: Mapped[str] = mapped_column(unique=True)
     status: Mapped[str]
     payment_ref: Mapped[str | None]
+    created_at: Mapped[datetime] = now_column()
 
 
 class Job(Base):

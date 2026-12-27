@@ -32,8 +32,8 @@ def test_order_total_is_items_plus_shipping(app_conn):
 
 def test_payments_charges_match_app_orders(app_conn, payments_conn):
     app_seed.load(app_conn, NOW)
-    payments_seed.load(payments_conn)
-    payments_seed.load(payments_conn)
+    payments_seed.load(payments_conn, NOW)
+    payments_seed.load(payments_conn, NOW)
 
     orders = app_conn.execute(select(Order.id, Order.paid_cents).order_by(Order.id)).all()
     charges = payments_conn.execute(select(Charge.order_id, Charge.paid_cents).order_by(Charge.order_id)).all()

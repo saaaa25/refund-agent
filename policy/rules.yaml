@@ -1,0 +1,10 @@
+# Hard limits read by the rules engine. refund-policy.md states the same numbers in words;
+# a test fails if the two disagree. Money is in integer cents (USD).
+return_window_days: 30
+automatic_refund_limit_cents: 5000
+repeat_refund_count: 3
+repeat_refund_days: 90
+
+# Not in the customer policy: how sure the agent must be, and how often it may ask.
+min_confidence: 0.8
+max_questions: 2
