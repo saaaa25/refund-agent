@@ -204,7 +204,8 @@ What this shows, and what it does not:
 - **The model can still misread a customer.** The rules then apply to the wrong facts. What is limited is the
   damage: a policy amount, on the customer's own order, and up to $50.00 without a person.
 - **Customers are believed.** Someone who says an item arrived broken gets a refund within the limits. There
-  is no check of photos or returned items. Only repeated refunds go to a person.
+  is no check of photos or returned items. Refunds above $50.00, repeated refunds and missing packages go to
+  a person, but smaller claims are paid on the customer's word.
 - **The evaluation is small and invented.** The same author wrote the 200 cases and the prompts, so real
   messages are probably harder. Each number comes from a single run, and results vary a little between
   runs. The development cases were used to find and fix mistakes, so only the held-out ones are a fair test.
