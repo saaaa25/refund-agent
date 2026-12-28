@@ -1,13 +1,89 @@
-from typing import Annotated
+import os
+import secrets
+from datetime import datetime
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI
-from sqlalchemy import Engine, text
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, StringConstraints
+from sqlalchemy import Engine, select, text
 
+from refund_agent.app import tickets
+from refund_agent.app.models import Event, Message, Ticket
 from refund_agent.db import get_engine
 
 app = FastAPI(title="Refund agent")
 
 EngineDep = Annotated[Engine, Depends(get_engine, scope="lifespan")]
+
+# --- Who is calling ---
+
+REVIEWER = "reviewer"
+
+
+def get_caller(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))],
+) -> int | str:
+    """A customer id, or REVIEWER. Tokens come from the environment: demo-grade login only."""
+    token = credentials.credentials if credentials else ""
+    known = {"REVIEWER_TOKEN": REVIEWER} | {f"CUSTOMER_{id}_TOKEN": id for id in range(1, 6)}
+    for name, caller in known.items():
+        expected = os.environ.get(name)
+        if expected and secrets.compare_digest(token.encode(), expected.encode()):
+            return caller
+    raise HTTPException(401, "invalid token", headers={"WWW-Authenticate": "Bearer"})
+
+
+CallerDep = Annotated[int | str, Depends(get_caller)]
+
+
+def get_customer_id(caller: CallerDep) -> int:
+    if caller == REVIEWER:
+        raise HTTPException(403, "customers only")
+    return caller
+
+
+def require_reviewer(caller: CallerDep) -> None:
+    if caller != REVIEWER:
+        raise HTTPException(403, "reviewers only")
+
+
+CustomerDep = Annotated[int, Depends(get_customer_id)]
+
+# --- Shapes ---
+
+
+class NewMessage(BaseModel):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class TicketCreated(BaseModel):
+    id: int
+
+
+class MessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    role: str
+    content: str
+    created_at: datetime
+
+
+class TicketOut(BaseModel):
+    id: int
+    order_id: int | None
+    status: str
+    messages: list[MessageOut]
+
+
+class EventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    type: str
+    payload: dict[str, Any]
+    created_at: datetime
+
+
+# --- Endpoints ---
 
 
 @app.get("/health")
@@ -15,3 +91,36 @@ def health(engine: EngineDep) -> dict[str, str]:
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
     return {"status": "ok"}
+
+
+@app.post("/tickets", status_code=201)
+def create_ticket(body: NewMessage, customer_id: CustomerDep, engine: EngineDep) -> TicketCreated:
+    with engine.begin() as conn:
+        return TicketCreated(id=tickets.create_ticket(conn, customer_id, body.message))
+
+
+@app.post("/tickets/{ticket_id}/messages", status_code=202)
+def add_message(ticket_id: int, body: NewMessage, customer_id: CustomerDep, engine: EngineDep) -> None:
+    try:
+        with engine.begin() as conn:
+            tickets.add_customer_message(conn, customer_id, ticket_id, body.message)
+    except tickets.TicketNotFound:
+        raise HTTPException(404, "ticket not found") from None
+    except tickets.NotWaitingForCustomer:
+        raise HTTPException(409, "this ticket is not waiting for an answer") from None
+
+
+@app.get("/tickets/{ticket_id}")
+def get_ticket(ticket_id: int, caller: CallerDep, engine: EngineDep) -> TicketOut:
+    with engine.connect() as conn:
+        ticket = conn.execute(select(Ticket.__table__).where(Ticket.id == ticket_id)).one_or_none()
+        if ticket is None or caller not in (REVIEWER, ticket.customer_id):
+            raise HTTPException(404, "ticket not found")
+        messages = conn.execute(select(Message.__table__).where(Message.ticket_id == ticket_id).order_by(Message.id))
+        return TicketOut(id=ticket.id, order_id=ticket.order_id, status=ticket.status, messages=messages.all())
+
+
+@app.get("/tickets/{ticket_id}/events", dependencies=[Depends(require_reviewer)])
+def get_events(ticket_id: int, engine: EngineDep) -> list[EventOut]:
+    with engine.connect() as conn:
+        return conn.execute(select(Event.__table__).where(Event.ticket_id == ticket_id).order_by(Event.id)).all()

@@ -72,3 +72,34 @@ in 90 days needs a date.
 
 **Someone else's order looks like a missing order.** The lookup returns nothing in both cases, so the
 agent cannot reveal that an order number exists.
+
+**A worker must hold the lease to change anything.** Every transaction starts by locking the job row
+and checking the owner, which is new for each claim. A worker that stalls and wakes up after another
+took over is shut out. It may still repeat the payment call, which the idempotency key makes harmless.
+
+**One decision and one reply per job.** Both have a unique `job_id`, which adds to the spec's data
+model. A node that runs again after a crash finds the first result and keeps it.
+
+**A crash costs one attempt, like an error.** After 6 attempts the ticket goes to a reviewer. If the
+payment is unresolved by then, its intent stays `pending`: "unknown" is never reported as "failed".
+
+**Jobs of one ticket run one at a time.** A customer can answer before the asking job is closed, so a
+second job may exist, but it waits. A crashed first job is recovered before the second starts.
+
+**One LangGraph thread per ticket, saved after every step** (`durability="sync"`). The saved `job_id`
+tells a new job from an interrupted one.
+
+**Crash points fire after a node runs but before LangGraph saves it.** That is the harshest moment,
+because the node must run again.
+
+**Two tickets for the same items share one key.** The first to record its intent pays; the other is
+refused as a duplicate, even while the first payment is still pending.
+
+**`refuse` is not a separate node.** A refusal goes straight to `notify`, which writes the reply and
+the final status together.
+
+**A model reply that states a wrong amount is replaced** by a fixed text. The refund is already
+decided or paid at that point, so a bad sentence must not hold it up.
+
+**Checkpoints may only contain plain data.** The serializer is set to refuse custom types from the
+database, as the LangGraph security notes advise.

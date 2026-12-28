@@ -13,8 +13,13 @@ NAMING = {
 }
 
 
+def open_engine(url: str) -> Engine:
+    # hide_parameters keeps customer text out of error messages and logs.
+    return create_engine(url, pool_pre_ping=True, hide_parameters=True)
+
+
 def get_engine() -> Iterator[Engine]:
     """FastAPI lifespan dependency: one connection pool per service process."""
-    engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
+    engine = open_engine(os.environ["DATABASE_URL"])
     yield engine
     engine.dispose()

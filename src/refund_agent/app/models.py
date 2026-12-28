@@ -104,6 +104,8 @@ class Message(Base):
     __table_args__ = (CheckConstraint("role IN ('customer', 'agent')", name="role"),)
     id: Mapped[int] = generated_id()
     ticket_id: Mapped[int] = mapped_column(ForeignKey("app.tickets.id"), index=True)
+    # Set on the agent's replies: at most one per job.
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("app.jobs.id"), unique=True)
     role: Mapped[str]
     content: Mapped[str]
     created_at: Mapped[datetime] = now_column()
@@ -126,6 +128,7 @@ class Decision(Base):
     )
     id: Mapped[int] = generated_id()
     ticket_id: Mapped[int] = mapped_column(ForeignKey("app.tickets.id"), index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("app.jobs.id"), unique=True)
     outcome: Mapped[str]
     amount_cents: Mapped[int | None]
     item_ids: Mapped[list[int]]
@@ -169,6 +172,7 @@ class Job(Base):
     __table_args__ = (
         CheckConstraint("status IN ('queued', 'running', 'done', 'failed')", name="status"),
         Index("ix_jobs_status_run_after", "status", "run_after"),
+        Index("uq_jobs_running_ticket", "ticket_id", unique=True, postgresql_where="status = 'running'"),
     )
     id: Mapped[int] = generated_id()
     ticket_id: Mapped[int] = mapped_column(ForeignKey("app.tickets.id"), index=True)

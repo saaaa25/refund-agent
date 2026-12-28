@@ -23,10 +23,17 @@ services:
     build: {context: ., target: service}
     command: >
       sh -c "alembic -n app upgrade head
+      && python -m refund_agent.app.workflow
       && python -m refund_agent.app.seed
       && exec uvicorn refund_agent.app.api:app --host 0.0.0.0 --port 8000"
     environment:
       DATABASE_URL: postgresql+psycopg://app:${APP_DB_PASSWORD}@db/refund
+      REVIEWER_TOKEN: ${REVIEWER_TOKEN:?run make up}
+      CUSTOMER_1_TOKEN: ${CUSTOMER_1_TOKEN:?run make up}
+      CUSTOMER_2_TOKEN: ${CUSTOMER_2_TOKEN:?run make up}
+      CUSTOMER_3_TOKEN: ${CUSTOMER_3_TOKEN:?run make up}
+      CUSTOMER_4_TOKEN: ${CUSTOMER_4_TOKEN:?run make up}
+      CUSTOMER_5_TOKEN: ${CUSTOMER_5_TOKEN:?run make up}
     ports: ["127.0.0.1:8000:8000"]
     depends_on: {db: {condition: service_healthy}}
     healthcheck: &healthcheck
@@ -45,6 +52,21 @@ services:
       DATABASE_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD}@db/refund
     depends_on: {db: {condition: service_healthy}}
     healthcheck: *healthcheck
+
+  # Run more of them with: docker compose up --scale worker=3
+  worker:
+    build: {context: ., target: service}
+    command: python -m refund_agent.app.worker
+    environment:
+      DATABASE_URL: postgresql+psycopg://app:${APP_DB_PASSWORD}@db/refund
+      PAYMENTS_URL: http://payments:8000
+      # Crash testing: the worker exits hard at this point. See src/refund_agent/app/crash.py.
+      CRASH_AT: ${CRASH_AT:-}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      api: {condition: service_healthy}  # It creates the tables.
+      payments: {condition: service_healthy}
 
   # Only started by `make test`.
   test:

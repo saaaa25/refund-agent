@@ -50,6 +50,7 @@ class Item:
     id: int
     price_cents: int
     final_sale: bool = False
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,7 @@ class RuleDecision:
     item_ids: tuple[int, ...] = ()
 
 
-def decide(claim: Claim, order: OrderFacts, rules: Rules, clock: Clock, questions_asked: int = 0) -> RuleDecision:
+def decide(claim: Claim, order: OrderFacts | None, rules: Rules, clock: Clock, questions_asked: int = 0) -> RuleDecision:
     def days_since(moment: datetime) -> int:
         return (clock.now().astimezone(UTC).date() - moment.astimezone(UTC).date()).days
 
@@ -99,16 +100,22 @@ def decide(claim: Claim, order: OrderFacts, rules: Rules, clock: Clock, question
     return decision
 
 
-def _apply_policy(claim: Claim, order: OrderFacts, rules: Rules, days_since) -> RuleDecision:
-    """Everything except the question limit and the customer's refund history."""
+def _apply_policy(claim: Claim, order: OrderFacts | None, rules: Rules, days_since) -> RuleDecision:
+    """Everything except the question limit and the customer's refund history.
+
+    For ask_customer, the reason is the question itself.
+    """
+    if order is None:
+        return RuleDecision("ask_customer", ("3.5",), "Which order is this about? Please send the order number.")
+
     items_by_id = {item.id: item for item in order.items}
     requested = [items_by_id.get(item_id) for item_id in dict.fromkeys(claim.item_ids)]
 
     # Written as "not >=" so that a NaN confidence counts as low.
     if not claim.confidence >= rules.min_confidence or claim.reason == "unclear":
-        return RuleDecision("ask_customer", ("3.5",), "The request is not clear enough.")
+        return RuleDecision("ask_customer", ("3.5",), "What is wrong with the item, or why would you like a refund?")
     if not requested or None in requested:
-        return RuleDecision("ask_customer", ("3.5",), "It is not clear which items of the order are meant.")
+        return RuleDecision("ask_customer", ("3.5",), "Which item or items in the order is this about?")
 
     if order.delivered_at is None:
         return RuleDecision("escalate", ("3.4",), "The order has not been delivered.")
@@ -145,7 +152,7 @@ def _apply_policy(claim: Claim, order: OrderFacts, rules: Rules, days_since) -> 
         return RuleDecision("refuse", refs, "None of the requested items can be refunded.")
 
     if changed_mind and claim.opened is None:
-        return RuleDecision("ask_customer", ("2.2", "3.5"), "The customer has not said whether the item is unopened.")
+        return RuleDecision("ask_customer", ("2.2", "3.5"), "Is the item still unopened?")
     if changed_mind and claim.opened:
         return RuleDecision("refuse", ("2.2",), "Opened items cannot be returned for a change of mind.")
 

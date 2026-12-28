@@ -16,7 +16,7 @@ def order_facts(conn: Connection, customer_id: int, order_id: int) -> OrderFacts
         return None
 
     items = conn.execute(
-        select(OrderItem.id, OrderItem.price_cents, OrderItem.final_sale)
+        select(OrderItem.id, OrderItem.name, OrderItem.price_cents, OrderItem.final_sale)
         .where(OrderItem.order_id == order_id)
         .order_by(OrderItem.id)
     )
@@ -34,8 +34,21 @@ def order_facts(conn: Connection, customer_id: int, order_id: int) -> OrderFacts
         paid_cents=order.paid_cents,
         shipping_cents=order.shipping_cents,
         delivered_at=order.delivered_at,
-        items=tuple(Item(*item) for item in items),
+        items=tuple(Item(**item._mapping) for item in items),
         refunded_item_ids=frozenset(item_id for refund in of_this_order for item_id in refund.item_ids),
         refunded_cents=sum(refund.amount_cents for refund in of_this_order),
         customer_refund_dates=tuple(refund.created_at for refund in refunds),
     )
+
+
+def match_items(order: OrderFacts, names: list[str], whole_order: bool) -> list[int]:
+    """Turn the customer's words into item ids. An empty list means "ask which item"."""
+    if whole_order or (not names and len(order.items) == 1):
+        return [item.id for item in order.items]
+    item_ids = []
+    for name in (name.strip().lower() for name in names):
+        matches = [item.id for item in order.items if name and (name in item.name.lower() or item.name.lower() in name)]
+        if len(matches) != 1:
+            return []  # Unknown or ambiguous: never guess.
+        item_ids += matches
+    return item_ids
