@@ -5,7 +5,8 @@ question or hands over to a person. **You can kill it at any moment and no refun
 
 ![A refund is approved, the worker is killed right after paying, and the restarted worker finishes without paying again](docs/demo.gif)
 
-[Watch it as a video](docs/demo.mp4)
+[Watch it as a video](docs/demo.mp4). It was recorded [with Claude](#with-a-real-model); only the wait after the
+crash is sped up.
 
 Everything runs on your computer with invented people, orders and money. No real payment provider is
 involved. Only the language model is an outside service, and it is off by default.
