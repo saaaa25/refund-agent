@@ -139,6 +139,7 @@ def test_final_sale(reason, expected):
     decision = run(claim(reason, opened=False), facts)
     assert (decision.outcome, decision.amount_cents) == expected
     assert ("2.3" in decision.policy_refs) == (reason == "changed_mind")
+    assert ("Final sale" in decision.reason) == (reason == "changed_mind")
 
 
 # --- Missing package marked delivered: always escalate ---
@@ -222,6 +223,7 @@ def test_item_already_refunded_is_refused():
     facts = order(refunded_item_ids=frozenset({1}), refunded_cents=1500)
     decision = run(claim(), facts)
     assert (decision.outcome, decision.policy_refs) == ("refuse", ("2.4",))
+    assert "already refunded" in decision.reason
 
 
 def test_shipping_is_not_refunded_twice():

@@ -9,6 +9,7 @@ CRASH_POINTS = [
     "after_assess",
     "after_decide",
     "after_ask_customer",
+    "after_await_approval",
     "before_payment_call",
     "after_payment_commits",
     "after_execute_refund",

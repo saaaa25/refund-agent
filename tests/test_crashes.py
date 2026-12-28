@@ -21,7 +21,9 @@ PATHS = {
 
 
 @pytest.mark.parametrize(
-    ("point", "path"), [(point, path) for point in CRASH_POINTS for path in PATHS.get(point, [REFUND])]
+    ("point", "path"),
+    # test_reviews.py covers what happens after a verdict.
+    [(point, path) for point in CRASH_POINTS if point != "after_await_approval" for path in PATHS.get(point, [REFUND])]
 )
 def test_crash_and_recovery(world, point, path):
     customer_id, message, status, replies = path

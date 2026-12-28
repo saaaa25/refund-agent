@@ -13,6 +13,11 @@ from refund_agent.clock import Clock
 RULES_FILE = Path(__file__).parents[3] / "policy/rules.yaml"
 
 Reason = Literal["damaged", "wrong_item", "changed_mind", "not_received", "unclear"]
+# Told to the customer when nothing they asked for can be refunded.
+BLOCKED = {
+    "2.3": "Final sale items are only refunded if they arrived damaged or were the wrong item.",
+    "2.4": "This was already refunded.",
+}
 Outcome = Literal["refund", "refuse", "ask_customer", "escalate"]
 
 
@@ -149,7 +154,7 @@ def _apply_policy(claim: Claim, order: OrderFacts | None, rules: Rules, days_sin
 
     if amount is None:
         refs = tuple(sorted(set(blocked_refs.values()))) or ("2.4",)
-        return RuleDecision("refuse", refs, "None of the requested items can be refunded.")
+        return RuleDecision("refuse", refs, " ".join(BLOCKED[ref] for ref in refs))
 
     if changed_mind and claim.opened is None:
         return RuleDecision("ask_customer", ("2.2", "3.5"), "Is the item still unopened?")

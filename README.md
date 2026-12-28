@@ -3,8 +3,9 @@
 Handles a customer's refund request from message to outcome. The goal: the process can be
 killed at any point and no refund is ever paid twice.
 
-**Status:** milestone 5 of 9. Tickets go from message to outcome and survive crashes at every step.
-Claude can read the messages and write the replies. Reviewers cannot approve yet.
+**Status:** milestone 6 of 9. Tickets go from message to outcome and survive crashes at every step.
+Claude can read the messages and write the replies. A reviewer approves or rejects through the API; there
+is no web page yet.
 
 Everything runs locally with fictional data, except calls to the language model if you turn it on. No
 real payment provider is involved.
@@ -21,6 +22,13 @@ This writes random passwords and login tokens to `.env`, then starts PostgreSQL,
 <http://127.0.0.1:8000/docs> and the mock payments service, which is reachable only from the other
 containers. Log in to the API with a token from `.env`: there is one per customer and one for the
 reviewer. This is a demo login, not real authentication.
+
+### Approve a refund
+
+Refunds above 50.00 USD and unusual requests wait for a reviewer. With the reviewer's token from `.env`,
+`GET /reviews` lists them and `POST /reviews/{decision_id}` takes `{"verdict": "approved"}` or
+`{"verdict": "rejected"}`. A waiting ticket survives a restart of everything, and sending the same
+verdict twice is safe.
 
 ### With a real model
 

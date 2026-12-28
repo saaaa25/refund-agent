@@ -1,4 +1,4 @@
-"""500 tickets, several workers, and a random crash point for most of the runs."""
+"""500 tickets, several workers, a random crash point for most of the runs, and a busy reviewer."""
 
 import random
 import time
@@ -39,6 +39,21 @@ def add_orders(world, count):
     return orders
 
 
+def review_waiting_tickets(world, rng):
+    """Approve three in four, and often click twice. Returns how many tickets got their first verdict."""
+    waiting = world.rows(
+        "SELECT t.id FROM app.tickets t WHERE t.status = 'waiting_review' AND NOT EXISTS ("
+        " SELECT 1 FROM app.decisions d JOIN app.approvals a ON a.decision_id = d.id WHERE d.ticket_id = t.id)"
+        " AND (SELECT amount_cents FROM app.decisions d WHERE d.ticket_id = t.id ORDER BY id DESC LIMIT 1) IS NOT NULL"
+        " ORDER BY t.id"
+    )
+    for row in waiting:
+        verdict = "approved" if rng.random() < 0.75 else "rejected"
+        for _ in range(rng.choice([1, 2])):
+            world.review(row.id, verdict)
+    return len(waiting)
+
+
 def test_500_tickets_with_random_crashes(world):
     rng = random.Random(SEED)
     # Fewer orders than tickets, so many tickets compete for the same item.
@@ -51,7 +66,9 @@ def test_500_tickets_with_random_crashes(world):
     # Every worker process takes one job and has an 80% chance of being told to die on the way.
     exits, running, deadline = Counter(), [], time.monotonic() + 240
     unfinished = "SELECT count(*) FROM app.jobs WHERE status IN ('queued', 'running')"
+    reviewed = 0
     while world.value(unfinished) or running:
+        reviewed += review_waiting_tickets(world, rng)
         assert time.monotonic() < deadline, "the queue did not drain"
         for process in [process for process in running if not process.is_alive()]:
             exits[process.exitcode] += 1
@@ -67,10 +84,15 @@ def test_500_tickets_with_random_crashes(world):
         time.sleep(0.01)
 
     statuses = Counter(row.status for row in world.rows("SELECT status FROM app.tickets WHERE id > 0"))
-    print(f"\nseed {SEED}: {TICKETS} tickets, {exits[CRASH_EXIT_CODE]} crashes, outcomes {dict(statuses)}")
+    print(f"\nseed {SEED}: {TICKETS} tickets, {exits[CRASH_EXIT_CODE]} crashes, {reviewed} reviews, outcomes {dict(statuses)}")
     assert set(exits) == {0, CRASH_EXIT_CODE}, "a worker failed in an unplanned way"
     assert exits[CRASH_EXIT_CODE] >= 300, "too few crashes to mean anything"
     assert statuses["refunded"] >= 150, "too few payments to mean anything"
+    approved = world.value(
+        "SELECT count(*) FROM app.approvals a JOIN app.decisions d ON d.id = a.decision_id"
+        " JOIN app.tickets t ON t.id = d.ticket_id WHERE a.verdict = 'approved' AND t.status = 'refunded' AND t.id > 0"
+    )
+    assert approved >= 40, "too few approved payments to mean anything"
     assert sum(statuses.values()) == TICKETS
     assert world.value("SELECT count(*) FROM app.refund_intents WHERE status = 'pending'") == 0
     # One decision per job and at most one reply per job, however often it was restarted.

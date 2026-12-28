@@ -16,7 +16,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
-from langgraph.types import interrupt
+from langgraph.types import Command, interrupt
 from psycopg.rows import dict_row
 from sqlalchemy import Connection, Engine, func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -24,9 +24,10 @@ from sqlalchemy.dialects.postgresql import insert
 from refund_agent.app.crash import crash_point
 from refund_agent.app.idempotency import refund_key
 from refund_agent.app.model import Assessment, Intent, Model, Reply, ask_model, customer_text
-from refund_agent.app.models import Approval, Decision, Message, RefundIntent, Ticket
+from refund_agent.app.models import Decision, Message, RefundIntent, Ticket
 from refund_agent.app.payments_client import PaymentRejected, PaymentsClient
 from refund_agent.app.queue import ClaimedJob, record_event, require_lease
+from refund_agent.app.reviews import verdict_on
 from refund_agent.app.rules import Claim, RuleDecision, Rules, decide as apply_rules
 from refund_agent.app.store import match_items, order_facts
 from refund_agent.app.tickets import set_status
@@ -52,7 +53,7 @@ class Context:
 
 
 class State(TypedDict, total=False):
-    job_id: int
+    job_id: int  # The job that started this round. A verdict continues it under a new job.
     intent: dict | None
     order_id: int | None
     item_ids: list[int]
@@ -60,6 +61,7 @@ class State(TypedDict, total=False):
     assessment: dict | None
     decision_id: int
     outcome: str  # From the rules: refund, refuse, ask_customer or escalate.
+    verdict: str  # From the reviewer: approved or rejected.
     result: str  # From the payment: paid, duplicate or rejected.
     idempotency_key: str
     payment_ref: str
@@ -77,6 +79,7 @@ def intake(state: State, ctx: Context) -> State:
         "item_ids": [],
         "assessment": None,
         "outcome": "",
+        "verdict": "",
         "result": "",
     }
 
@@ -154,8 +157,7 @@ def ask_customer(state: State, ctx: Context) -> State:
 
 def await_approval(state: State, ctx: Context) -> State:
     # No side effects here: this node runs again when the workflow resumes.
-    interrupt({"decision_id": state["decision_id"]})
-    return {}
+    return {"verdict": interrupt({"decision_id": state["decision_id"]})}
 
 
 def execute_refund(state: State, ctx: Context) -> State:
@@ -198,7 +200,13 @@ def notify(state: State, ctx: Context) -> State:
         decision = conn.execute(select(Decision.__table__).where(Decision.id == state["decision_id"])).one()
     paid = state["result"] == "paid"
     amount = f"{decision.amount_cents / 100:.2f}" if paid else None
-    reason = "A refund for this was already made or is on its way." if state["result"] == "duplicate" else decision.reason
+    if state["result"] == "duplicate":
+        reason = "A refund for this was already made or is on its way."
+    elif state.get("verdict") == "rejected":
+        # Not the decision's reason, which only says why a person had to look at it.
+        reason = "We reviewed the request and it does not qualify for a refund."
+    else:
+        reason = decision.reason
     payload = {"outcome": "refunded" if paid else "refused", "amount_usd": amount, "reason": reason}
 
     expected = {amount} if paid else set()
@@ -267,8 +275,7 @@ def _reply_once(conn: Connection, ctx: Context, text: str, status: str) -> None:
 def _require_permission(conn: Connection, decision) -> None:
     if decision.outcome == "refund":
         return
-    verdict = conn.scalar(select(Approval.verdict).where(Approval.decision_id == decision.id))
-    if decision.outcome != "escalate" or decision.amount_cents is None or verdict != "approved":
+    if decision.outcome != "escalate" or decision.amount_cents is None or verdict_on(conn, decision.id) != "approved":
         raise NotApproved(f"decision {decision.id}")
 
 
@@ -352,19 +359,39 @@ def build_graph(checkpointer):
     graph.add_edge("confirm", "notify")
     graph.add_edge("notify", END)
     graph.add_edge("ask_customer", END)
-    graph.add_edge("await_approval", END)  # Milestone 6 adds the way on after a verdict.
+    graph.add_conditional_edges(
+        "await_approval", lambda state: state["verdict"], {"approved": "execute_refund", "rejected": "notify"}
+    )
     return graph.compile(checkpointer=checkpointer)
 
 
 def run_workflow(graph, ctx: Context) -> None:
-    """Start the workflow for a job, or continue where a dead worker left it."""
+    """Start the workflow for a job, continue where a dead worker left it, or resume after a verdict."""
     # One thread per ticket. "sync" saves each step before the next one starts.
     config = {"configurable": {"thread_id": str(ctx.job.ticket_id)}}
+
+    def run(input):
+        graph.invoke(input, config, context=ctx, durability="sync")
+
     saved = graph.get_state(config)
-    if saved.values.get("job_id") != ctx.job.id:
-        graph.invoke({"job_id": ctx.job.id}, config, context=ctx, durability="sync")
-    elif saved.next:
-        graph.invoke(None, config, context=ctx, durability="sync")
+    is_new_job = saved.values.get("job_id") != ctx.job.id
+    with ctx.engine.connect() as conn:
+        status = conn.scalar(select(Ticket.status).where(Ticket.id == ctx.job.ticket_id))
+        decision_id = conn.scalar(select(func.max(Decision.id)).where(Decision.ticket_id == ctx.job.ticket_id))
+        verdict = verdict_on(conn, decision_id)
+
+    if is_new_job and not (verdict and saved.next):
+        # A new ticket, a customer's answer, or a retry after the payment was rejected: start from
+        # the top with fresh facts. Unless an earlier job already finished the ticket.
+        if status == "processing":
+            run({"job_id": ctx.job.id})
+        return
+    if saved.next and not saved.interrupts:
+        run(None)
+        saved = graph.get_state(config)
+    if saved.interrupts and verdict:
+        # The node that pauses returns this value. The approval itself is checked again before paying.
+        run(Command(resume=verdict))
 
 
 # --- Checkpoints ---

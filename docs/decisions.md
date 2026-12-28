@@ -137,3 +137,32 @@ short-lived workers would be slow. The ten cases and the search tests use it.
 
 **The ten cases run twice.** Offline, a scripted reader supplies the correct reading, which proves
 that the expected outcomes follow from the rules. `make cases` lets Claude do the reading.
+
+**A verdict is saved and queued in one transaction.** It becomes a new job, so an approval survives
+the same crashes as a request. The first verdict stands. The same one again changes nothing, and the
+opposite one gets a 409 response.
+
+**LangGraph's resume value is only a signal.** Before paying, the workflow reads the approval from the
+database again, so a payment always depends on a recorded approval.
+
+**Only a ticket that is `processing` starts from the top.** A verdict is a new job on a thread that an
+older job paused. If a worker dies right after finishing it, the recovered job looks new, and this check
+keeps it from handling the ticket a second time.
+
+**Approving again means "try again".** A ticket returns to the reviewer if the payment service stays
+unreachable or rejects the amount. After no answer, the same payment is repeated with the same key.
+After a rejection, the request is worked out again from fresh facts, and a new amount that needs
+approval gets its own.
+
+**An outdated approval is never paid blindly.** Facts can change while a ticket waits. The payments
+service checks the remaining balance and the items, so an approval that no longer fits is rejected.
+
+**A reviewer can approve or reject, not change the amount.** An escalation without an amount can only
+be rejected. The reviewer's note is internal and never sent to the customer.
+
+**An automatic refund with no answer from payments can be retried, not rejected.** The money may already
+have moved, so telling the customer "refused" could be wrong.
+
+**Known gap: tickets that fail outside the payment step.** If the model is down for every attempt, about a
+minute, a ticket reaches the reviewer with nothing to approve. It is listed in `GET /reviews`, but the API
+has no way to restart it.

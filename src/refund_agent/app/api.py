@@ -1,14 +1,14 @@
 import os
 import secrets
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import Engine, select, text
 
-from refund_agent.app import tickets
+from refund_agent.app import reviews, tickets
 from refund_agent.app.models import Event, Message, Ticket
 from refund_agent.db import get_engine
 
@@ -83,6 +83,29 @@ class EventOut(BaseModel):
     created_at: datetime
 
 
+class ReviewOut(BaseModel):
+    """`decision_id` is null if the agent failed before it decided. If the outcome is
+    "refund", or a verdict is already set, a payment did not go through: approving retries it."""
+
+    ticket_id: int
+    order_id: int | None
+    waiting_since: datetime
+    messages: list[MessageOut]
+    decision_id: int | None
+    outcome: str | None
+    amount_cents: int | None
+    items: list[str]
+    policy_refs: list[str] | None
+    reason: str | None
+    verdict: str | None
+
+
+class Verdict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    verdict: Literal["approved", "rejected"]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
+
+
 # --- Endpoints ---
 
 
@@ -124,3 +147,21 @@ def get_ticket(ticket_id: int, caller: CallerDep, engine: EngineDep) -> TicketOu
 def get_events(ticket_id: int, engine: EngineDep) -> list[EventOut]:
     with engine.connect() as conn:
         return conn.execute(select(Event.__table__).where(Event.ticket_id == ticket_id).order_by(Event.id)).all()
+
+
+@app.get("/reviews", dependencies=[Depends(require_reviewer)])
+def get_reviews(engine: EngineDep) -> list[ReviewOut]:
+    with engine.connect() as conn:
+        return reviews.waiting_reviews(conn)
+
+
+@app.post("/reviews/{decision_id}", dependencies=[Depends(require_reviewer)])
+def review(decision_id: int, body: Verdict, engine: EngineDep) -> Verdict:
+    try:
+        with engine.begin() as conn:
+            reviews.record_verdict(conn, decision_id, REVIEWER, body.verdict, body.note)
+    except reviews.DecisionNotFound:
+        raise HTTPException(404, "decision not found") from None
+    except (reviews.AlreadyReviewed, reviews.CannotReview) as error:
+        raise HTTPException(409, str(error)) from None
+    return body

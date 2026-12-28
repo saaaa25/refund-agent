@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import Engine, text
 
-from refund_agent.app import tickets
+from refund_agent.app import reviews, tickets
 from refund_agent.app.model import FakeModel
 from refund_agent.app.policy import policy_sections
 from refund_agent.app.worker import Settings, run_worker
@@ -46,6 +46,14 @@ class World:
     def reply(self, customer_id: int, ticket_id: int, message: str) -> None:
         with self.app.begin() as conn:
             tickets.add_customer_message(conn, customer_id, ticket_id, message)
+
+    def decision_id(self, ticket_id: int) -> int:
+        return self.value("SELECT max(id) FROM app.decisions WHERE ticket_id = :id", id=ticket_id)
+
+    def review(self, ticket_id: int, verdict: str, note: str | None = None) -> None:
+        """Act on the ticket's latest decision."""
+        with self.app.begin() as conn:
+            reviews.record_verdict(conn, self.decision_id(ticket_id), "reviewer", verdict, note)
 
     def start_worker(self, crash_at=None, settings=FAST, max_jobs=None):
         """A separate process, forked so that hundreds of them start quickly."""
