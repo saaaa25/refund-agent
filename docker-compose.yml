@@ -71,6 +71,25 @@ services:
       api: {condition: service_healthy}  # It creates the tables.
       payments: {condition: service_healthy}
 
+  # The pages, and the demo login: it adds the token of the chosen user to each request.
+  web:
+    build: {context: web, target: service}
+    environment:
+      REVIEWER_TOKEN: ${REVIEWER_TOKEN:?run make up}
+      CUSTOMER_1_TOKEN: ${CUSTOMER_1_TOKEN:?run make up}
+      CUSTOMER_2_TOKEN: ${CUSTOMER_2_TOKEN:?run make up}
+      CUSTOMER_3_TOKEN: ${CUSTOMER_3_TOKEN:?run make up}
+      CUSTOMER_4_TOKEN: ${CUSTOMER_4_TOKEN:?run make up}
+      CUSTOMER_5_TOKEN: ${CUSTOMER_5_TOKEN:?run make up}
+    # Only this computer can reach it. Anyone who can may act as any demo user.
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: {api: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   # Only started by `make test`, `make cases` and `make eval`.
   test:
     build: {context: ., target: test}
@@ -82,6 +101,11 @@ services:
       MODEL_NAME: ${MODEL_NAME:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on: {db: {condition: service_healthy}}
+
+  # Only started by `make test`.
+  web-test:
+    build: {context: web, target: test}
+    profiles: [test]
 
 volumes:
   db:

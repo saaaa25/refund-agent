@@ -3,9 +3,8 @@
 Handles a customer's refund request from message to outcome. The goal: the process can be
 killed at any point and no refund is ever paid twice.
 
-**Status:** milestone 7 of 9. Tickets go from message to outcome and survive crashes at every step.
-Claude can read the messages and write the replies. A reviewer approves or rejects through the API; there
-is no web page yet.
+**Status:** milestone 8 of 9. Customers chat, a reviewer approves or rejects, and every ticket has a
+timeline that shows each step, model call, retry and crash recovery.
 
 Everything runs locally with fictional data, except calls to the language model if you turn it on. No
 real payment provider is involved.
@@ -18,17 +17,21 @@ Needs Docker (with Compose), `make` and `python3`.
 make up
 ```
 
-This writes random passwords and login tokens to `.env`, then starts PostgreSQL, a worker, the API on
-<http://127.0.0.1:8000/docs> and the mock payments service, which is reachable only from the other
-containers. Log in to the API with a token from `.env`: there is one per customer and one for the
-reviewer. This is a demo login, not real authentication.
+Then open <http://127.0.0.1:8080>.
 
-### Approve a refund
+`make up` writes random passwords and login tokens to `.env`, then starts PostgreSQL, a worker, the API,
+the web pages and the mock payments service, which is reachable only from the other containers. The API
+also has its own page at <http://127.0.0.1:8000/docs>; use a token from `.env` there.
 
-Refunds above 50.00 USD and unusual requests wait for a reviewer. With the reviewer's token from `.env`,
-`GET /reviews` lists them and `POST /reviews/{decision_id}` takes `{"verdict": "approved"}` or
-`{"verdict": "rejected"}`. A waiting ticket survives a restart of everything, and sending the same
-verdict twice is safe.
+**The login is for the demo only.** The page lets you pick any customer or the reviewer without a
+password, and the web server adds that user's token. It listens only on your own computer.
+
+### Try it
+
+1. As Maya Lindqvist, press "Report broken" next to the mug and send it. $23.00 is refunded at once.
+2. Do the same for the headphones. $120.00 is above the automatic limit, so it waits.
+3. Switch to the reviewer, open the request, and approve or reject it. A waiting request survives a
+   restart of everything, and pressing approve twice is safe.
 
 ### With a real model
 
@@ -51,7 +54,7 @@ cost of every call are stored in `app.model_calls`.
 make test
 ```
 
-The tests are free and include 500 tickets handled by workers that are killed at random points.
+The tests are free. They cover the web pages and include 500 tickets handled by workers that are killed at random points.
 
 ```bash
 make cases
@@ -113,15 +116,26 @@ plural item names was fixed; its development cases were not run again.
 ### Watch a crash
 
 To watch a worker die right after a payment, set a crash point from
-[crash.py](src/refund_agent/app/crash.py), open a ticket, then start normally again:
+[crash.py](src/refund_agent/app/crash.py) and send a request in the browser:
 
 ```bash
 CRASH_AT=after_payment_commits make up
 ```
 
+The money has moved, but the request stays at "Working on it". Start normally again:
+
+```bash
+make up
+```
+
+After up to 30 seconds, when the dead worker's lease has run out, the request is finished. The reviewer's
+timeline shows the recovery, and the refund was paid once.
+
 `make down` stops everything. `make reset` also deletes the local database.
 
 ## Contributing
+
+To change the web pages, keep the stack running and use `npm install` and `npm run dev` in `web/`.
 
 Install [uv](https://docs.astral.sh/uv/) and [gitleaks](https://github.com/gitleaks/gitleaks),
 then turn on the secret-scanning hook:

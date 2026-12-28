@@ -1,4 +1,5 @@
 import re
+from collections import defaultdict
 
 from sqlalchemy import Connection, select
 
@@ -41,6 +42,16 @@ def order_facts(conn: Connection, customer_id: int, order_id: int) -> OrderFacts
         refunded_cents=sum(refund.amount_cents for refund in of_this_order),
         customer_refund_dates=tuple(refund.created_at for refund in refunds),
     )
+
+
+def orders_with_items(conn: Connection, condition) -> list[dict]:
+    """For display only. The rules use `order_facts`."""
+    items = select(OrderItem.__table__).join(Order, Order.id == OrderItem.order_id).where(condition).order_by(OrderItem.id)
+    by_order = defaultdict(list)
+    for item in conn.execute(items):
+        by_order[item.order_id].append(item)
+    orders = conn.execute(select(Order.__table__).where(condition).order_by(Order.id))
+    return [order._asdict() | {"items": by_order[order.id]} for order in orders]
 
 
 def match_items(order: OrderFacts, names: list[str], whole_order: bool) -> list[int]:

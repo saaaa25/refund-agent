@@ -8,8 +8,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import Engine, select, text
 
-from refund_agent.app import reviews, tickets
-from refund_agent.app.models import Event, Message, Ticket
+from refund_agent.app import metrics, reviews, tickets
+from refund_agent.app.models import Event, Message, Order, Ticket
+from refund_agent.app.store import orders_with_items
 from refund_agent.db import get_engine
 
 app = FastAPI(title="Refund agent")
@@ -57,6 +58,22 @@ class NewMessage(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 
 
+class ItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    name: str
+    price_cents: int
+    final_sale: bool
+
+
+class OrderOut(BaseModel):
+    id: int
+    status: str
+    delivered_at: datetime | None
+    shipping_cents: int
+    paid_cents: int
+    items: list[ItemOut]
+
+
 class TicketCreated(BaseModel):
     id: int
 
@@ -75,12 +92,28 @@ class TicketOut(BaseModel):
     messages: list[MessageOut]
 
 
+class TicketSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    customer_id: int
+    order_id: int | None
+    status: str
+    updated_at: datetime
+    message: str
+
+
 class EventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     type: str
     payload: dict[str, Any]
     created_at: datetime
+
+
+class PolicySection(BaseModel):
+    id: str
+    title: str
+    text: str
 
 
 class ReviewOut(BaseModel):
@@ -98,6 +131,24 @@ class ReviewOut(BaseModel):
     policy_refs: list[str] | None
     reason: str | None
     verdict: str | None
+    allowed: list[Literal["approved", "rejected"]]
+    order: OrderOut | None
+    policy: list[PolicySection]
+
+
+class MetricsSummary(BaseModel):
+    """Latency is per model call."""
+
+    tickets: dict[str, int]
+    refunds: int
+    refunded_cents: int
+    crashes_recovered: int
+    model_calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    median_latency_ms: int | None
+    p95_latency_ms: int | None
 
 
 class Verdict(BaseModel):
@@ -133,6 +184,18 @@ def add_message(ticket_id: int, body: NewMessage, customer_id: CustomerDep, engi
         raise HTTPException(409, "this ticket is not waiting for an answer") from None
 
 
+@app.get("/tickets")
+def list_tickets(caller: CallerDep, engine: EngineDep) -> list[TicketSummary]:
+    with engine.connect() as conn:
+        return tickets.list_tickets(conn, None if caller == REVIEWER else caller)
+
+
+@app.get("/orders")
+def list_orders(customer_id: CustomerDep, engine: EngineDep) -> list[OrderOut]:
+    with engine.connect() as conn:
+        return orders_with_items(conn, Order.customer_id == customer_id)
+
+
 @app.get("/tickets/{ticket_id}")
 def get_ticket(ticket_id: int, caller: CallerDep, engine: EngineDep) -> TicketOut:
     with engine.connect() as conn:
@@ -153,6 +216,12 @@ def get_events(ticket_id: int, engine: EngineDep) -> list[EventOut]:
 def get_reviews(engine: EngineDep) -> list[ReviewOut]:
     with engine.connect() as conn:
         return reviews.waiting_reviews(conn)
+
+
+@app.get("/metrics/summary", dependencies=[Depends(require_reviewer)])
+def get_metrics(engine: EngineDep) -> MetricsSummary:
+    with engine.connect() as conn:
+        return metrics.summary(conn)
 
 
 @app.post("/reviews/{decision_id}", dependencies=[Depends(require_reviewer)])

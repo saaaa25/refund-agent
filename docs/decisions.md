@@ -195,3 +195,19 @@ question, which is reasonable.
 
 **Evaluation cases have one message.** Whether asking was right is scored; what happens after the customer
 answers is covered by the ten hand-written cases.
+
+**No login token reaches the browser.** The page names a demo user in a header, and nginx adds that user's
+token on the way to the API. Whoever can open the page can act as anyone, so it listens on this computer
+only. Other websites cannot use it: a browser asks permission before sending a custom header to another
+origin, and the API never gives it. Unknown host names are refused.
+
+**The API decides what a reviewer may do.** `GET /reviews` lists the allowed verdicts for each ticket, so
+the page does not repeat those rules.
+
+**The pages ask for news every second.** That is simple, survives restarts, and is enough for a demo.
+
+**Model calls are also events.** The timeline is then one table read in order. `model_calls` stays the
+source for cost and latency.
+
+**Two endpoints more than the plan:** `GET /tickets` and `GET /orders` fill the lists in the pages.
+Customers only get their own.

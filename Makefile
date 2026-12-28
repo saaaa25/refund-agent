@@ -4,8 +4,9 @@ up: ## Create .env if needed, then build and start everything
 	python3 scripts/setup_env.py
 	docker compose up --build --wait
 
-test: ## Run the test suite against a separate test database
+test: ## Run the web tests, then the main suite against a separate test database
 	python3 scripts/setup_env.py
+	docker compose run --build --rm web-test
 	docker compose run --build --rm test
 
 cases: ## Run the hand-written cases with the real model. Needs ANTHROPIC_API_KEY in .env, costs money

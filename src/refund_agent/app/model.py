@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import Engine, insert
 
 from refund_agent.app.models import ModelCall
-from refund_agent.app.queue import ClaimedJob, require_lease
+from refund_agent.app.queue import ClaimedJob, record_event, require_lease
 from refund_agent.app.rules import Reason
 
 
@@ -84,6 +84,18 @@ def ask_model(
                     latency_ms=latency_ms,
                     cost_usd=reply.cost_usd,
                 )
+            )
+            # The same again for the ticket's timeline, which is read in order.
+            record_event(
+                conn,
+                job.ticket_id,
+                "model_call",
+                node=node,
+                model=model.name,
+                input_tokens=reply.input_tokens,
+                output_tokens=reply.output_tokens,
+                latency_ms=latency_ms,
+                cost_usd=float(reply.cost_usd),
             )
         try:
             output = schema.model_validate_json(reply.text)

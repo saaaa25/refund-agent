@@ -3,14 +3,23 @@
 from sqlalchemy import Connection, func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from refund_agent.app.models import Approval, Decision, Message, OrderItem, Ticket
+from refund_agent.app.models import Approval, Decision, Message, Order, OrderItem, Ticket
+from refund_agent.app.policy import policy_sections
 from refund_agent.app.queue import enqueue, record_event
+from refund_agent.app.store import orders_with_items
 from refund_agent.app.tickets import set_status
-
 
 # An automatic refund only gets here if its payment did not go through. Approving retries it, but it
 # cannot be rejected: the money may already have moved.
 ALLOWED = {"escalate": ("approved", "rejected"), "refund": ("approved",)}
+
+
+def allowed_verdicts(outcome: str | None, amount_cents: int | None, earlier: str | None) -> list[str]:
+    """What a reviewer can do with a waiting ticket."""
+    if earlier:
+        return [earlier]  # Repeating it tries again.
+    # Without an amount there is nothing to approve.
+    return [verdict for verdict in ALLOWED.get(outcome, ()) if verdict == "rejected" or amount_cents]
 
 
 class DecisionNotFound(Exception):
@@ -47,10 +56,8 @@ def record_verdict(conn: Connection, decision_id: int, reviewer: str, verdict: s
     if earlier is None:
         if not is_latest or ticket.status != "waiting_review":
             raise CannotReview("this decision is not waiting for a review")
-        if verdict not in ALLOWED.get(decision.outcome, ()):
-            raise CannotReview(f"a decision to {decision.outcome} cannot be {verdict}")
-        if verdict == "approved" and decision.amount_cents is None:
-            raise CannotReview("there is no amount to approve: this request can only be rejected")
+        if verdict not in allowed_verdicts(decision.outcome, decision.amount_cents, earlier):
+            raise CannotReview(f"this request cannot be {verdict}")
         conn.execute(insert(Approval).values(decision_id=decision_id, reviewer=reviewer, verdict=verdict, note=note))
         record_event(conn, ticket.id, "review", decision_id=decision_id, reviewer=reviewer, verdict=verdict, note=note)
     elif earlier != verdict:
@@ -101,6 +108,9 @@ def waiting_reviews(conn: Connection) -> list[dict]:
             "items": conn.scalars(
                 select(OrderItem.name).where(OrderItem.id.in_(row.item_ids or [])).order_by(OrderItem.id)
             ).all(),
+            "order": next(iter(orders_with_items(conn, Order.id == row.order_id)), None),
+            "policy": [section for section in policy_sections() if section["id"] in (row.policy_refs or [])],
+            "allowed": allowed_verdicts(row.outcome, row.amount_cents, row.verdict),
             "messages": conn.execute(
                 select(Message.__table__).where(Message.ticket_id == row.ticket_id).order_by(Message.id)
             ).all(),

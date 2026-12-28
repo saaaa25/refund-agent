@@ -1,0 +1,36 @@
+# Demo login. The page names a user, and this server adds that user's token, so no token reaches the browser.
+# Other websites cannot do the same: browsers ask before sending a custom header to another
+# origin, and the API never agrees.
+map $http_x_demo_user $demo_login {
+    default    "";
+    customer-1 "Bearer ${CUSTOMER_1_TOKEN}";
+    customer-2 "Bearer ${CUSTOMER_2_TOKEN}";
+    customer-3 "Bearer ${CUSTOMER_3_TOKEN}";
+    customer-4 "Bearer ${CUSTOMER_4_TOKEN}";
+    customer-5 "Bearer ${CUSTOMER_5_TOKEN}";
+    reviewer   "Bearer ${REVIEWER_TOKEN}";
+}
+
+# Refuse other host names, so that no outside domain can point itself at this server.
+server {
+    listen 8080 default_server;
+    return 421;
+}
+
+server {
+    listen 8080;
+    server_name localhost 127.0.0.1;
+    root /usr/share/nginx/html;
+
+    add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options nosniff always;
+
+    location /api/ {
+        # Looked up on each request: the API gets a new address when its container is replaced.
+        resolver 127.0.0.11 valid=2s;
+        set $api http://api:8000;
+        rewrite ^/api(/.*)$ $1 break;
+        proxy_pass $api;
+        proxy_set_header Authorization $demo_login;
+    }
+}

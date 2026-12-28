@@ -20,6 +20,19 @@ def create_ticket(conn: Connection, customer_id: int, message: str) -> int:
     return ticket_id
 
 
+def list_tickets(conn: Connection, customer_id: int | None = None) -> list:
+    """The newest 50, each with the message it started with. Without a customer: everyone's."""
+    message = (
+        select(Message.content).where(Message.ticket_id == Ticket.id).order_by(Message.id).limit(1).scalar_subquery()
+    )
+    query = select(
+        Ticket.id, Ticket.customer_id, Ticket.order_id, Ticket.status, Ticket.updated_at, message.label("message")
+    ).where(Ticket.id > 0)  # The seeded refund history has negative ids.
+    if customer_id is not None:
+        query = query.where(Ticket.customer_id == customer_id)
+    return conn.execute(query.order_by(Ticket.id.desc()).limit(50)).all()
+
+
 def add_customer_message(conn: Connection, customer_id: int, ticket_id: int, message: str) -> None:
     status = conn.scalar(
         select(Ticket.status).where(Ticket.id == ticket_id, Ticket.customer_id == customer_id).with_for_update()

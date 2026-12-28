@@ -2,7 +2,6 @@ import os
 import re
 
 import numpy as np
-from fastembed import TextEmbedding
 
 from refund_agent.app.rules import RULES_FILE
 
@@ -23,6 +22,8 @@ class PolicySearch:
     """
 
     def __init__(self, limit: int = 5):
+        from fastembed import TextEmbedding  # Heavy, and the API only needs the texts above.
+
         self.limit = limit
         self.sections = policy_sections()
         self.model = TextEmbedding(

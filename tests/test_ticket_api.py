@@ -140,3 +140,68 @@ def test_unknown_or_unreviewable_decisions(client, world):
     world.work_until_idle()
     url = f"/reviews/{world.decision_id(ticket_id)}"
     assert client.post(url, json={"verdict": "approved"}, headers=auth("rev")).status_code == 409
+
+
+# --- What the web pages show ---
+
+
+def test_customers_list_only_their_own_tickets_and_orders(client):
+    first, second = open_ticket(client), open_ticket(client, "Something else is wrong.")
+    mine = client.get("/tickets", headers=auth("one")).json()
+    assert [(t["id"], t["customer_id"], t["message"]) for t in mine] == [(second, 1, "Something else is wrong."), (first, 1, MUG)]
+    assert client.get("/tickets", headers=auth("two")).json() == []
+    assert {t["id"] for t in client.get("/tickets", headers=auth("rev")).json()} >= {first, second}
+
+    assert [order["id"] for order in client.get("/orders", headers=auth("one")).json()] == [1001, 1002]
+    assert [order["id"] for order in client.get("/orders", headers=auth("two")).json()] == [1003, 1004]
+    assert client.get("/orders", headers=auth("rev")).status_code == 403
+
+
+def test_seeded_history_is_not_listed_as_tickets(client):
+    assert client.get("/tickets", headers=auth("rev")).json() == []
+
+
+def test_review_shows_the_order_the_policy_and_the_possible_verdicts(client, waiting):
+    [item] = client.get("/reviews", headers=auth("rev")).json()
+    assert (item["order"]["id"], item["order"]["paid_cents"], item["order"]["status"]) == (1002, 12000, "delivered")
+    assert item["order"]["items"] == [{"name": "Wireless headphones", "price_cents": 12000, "final_sale": False}]
+    assert [section["id"] for section in item["policy"]] == ["2.1", "3.1"]
+    assert "50.00 USD" in item["policy"][1]["text"]
+    assert item["allowed"] == ["approved", "rejected"]
+
+
+def test_without_an_amount_only_rejecting_is_offered(client, world):
+    # Order 1007 belongs to customer 4 and is still in transit.
+    ticket_id = world.open_ticket(4, "My backpack from order 1007 arrived broken.")
+    world.work_until_idle()
+    [item] = client.get("/reviews", headers=auth("rev")).json()
+    assert (item["ticket_id"], item["allowed"]) == (ticket_id, ["rejected"])
+
+
+def test_the_timeline_shows_model_calls(client, world):
+    ticket_id = open_ticket(client)
+    world.work_until_idle()
+    events = client.get(f"/tickets/{ticket_id}/events", headers=auth("rev")).json()
+    calls = [event["payload"] for event in events if event["type"] == "model_call"]
+    assert [call["node"] for call in calls] == ["intake", "assess", "notify"]
+    assert calls[0].keys() == {"node", "model", "input_tokens", "output_tokens", "latency_ms", "cost_usd"}
+
+
+def test_metrics_summary(client, world, waiting):
+    empty_handed = open_ticket(client, "My mug arrived broken.")
+    refunded = open_ticket(client)
+    world.work_until_idle()
+    assert client.get("/metrics/summary", headers=auth("one")).status_code == 403
+    metrics = client.get("/metrics/summary", headers=auth("rev")).json()
+    assert metrics["tickets"] == {"waiting_review": 1, "waiting_customer": 1, "refunded": 1}
+    # The refunds in the seeded history do not count.
+    assert (metrics["refunds"], metrics["refunded_cents"]) == (1, 2300)
+    assert (world.status(empty_handed), world.status(refunded)) == ("waiting_customer", "refunded")
+    assert (metrics["model_calls"], metrics["cost_usd"]) == (7, 0)
+    assert metrics["median_latency_ms"] <= metrics["p95_latency_ms"]
+    assert metrics["crashes_recovered"] == 0
+
+
+def test_metrics_without_any_ticket(client):
+    metrics = client.get("/metrics/summary", headers=auth("rev")).json()
+    assert (metrics["tickets"], metrics["model_calls"], metrics["p95_latency_ms"]) == ({}, 0, None)
