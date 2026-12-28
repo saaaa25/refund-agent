@@ -4,39 +4,15 @@ Each service connects with its own role, exactly as it does in production.
 """
 
 import os
-import socket
-import subprocess
-import sys
-import time
 from datetime import UTC, datetime
 
-import httpx2
 import pytest
-from alembic import command
-from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from refund_agent.app import seed as app_seed
 from refund_agent.app.workflow import setup_checkpoints
 from refund_agent.payments import seed as payments_seed
-from world import World
-
-
-def alembic_config(service: str, url: str) -> Config:
-    config = Config("alembic.ini", ini_section=service)
-    config.attributes["url"] = url
-    return config
-
-
-def migrated_engine(service: str, url: str):
-    # Guard: these fixtures drop every table, so never point them at real data.
-    assert url.endswith("/refund_test"), "tests must use the refund_test database"
-    engine = create_engine(url)
-    with engine.begin() as conn:
-        conn.execute(text(f"DROP SCHEMA IF EXISTS {service} CASCADE"))
-        conn.execute(text(f"CREATE SCHEMA {service}"))
-    command.upgrade(alembic_config(service, url), "head")
-    return engine
+from world import World, migrated_engine, running_payments
 
 
 @pytest.fixture(scope="session")
@@ -83,26 +59,8 @@ def payments_conn(payments_engine):
 
 @pytest.fixture(scope="session")
 def payments_server(payments_engine, payments_url):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    server = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "refund_agent.payments.api:app", "--port", str(port), "--log-level", "warning"],
-        env=os.environ | {"DATABASE_URL": payments_url},
-    )
-    url = f"http://127.0.0.1:{port}"
-    for _ in range(100):
-        try:
-            httpx2.get(f"{url}/health").raise_for_status()
-            break
-        except httpx2.HTTPError:
-            time.sleep(0.05)
-    else:
-        server.kill()
-        raise RuntimeError("the payments service did not start")
-    yield url
-    server.terminate()
-    server.wait(timeout=10)
+    with running_payments(payments_url) as url:
+        yield url
 
 
 @pytest.fixture(scope="session")

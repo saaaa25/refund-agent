@@ -7,8 +7,8 @@ from sqlalchemy import insert, select
 
 from refund_agent.app import seed as app_seed
 from refund_agent.app.models import RefundIntent, Ticket
-from refund_agent.app.rules import Claim, decide, load_rules
-from refund_agent.app.store import order_facts
+from refund_agent.app.rules import Claim, Item, OrderFacts, decide, load_rules
+from refund_agent.app.store import match_items, order_facts
 from refund_agent.clock import FixedClock
 from refund_agent.payments import seed as payments_seed
 from refund_agent.payments.models import Refund, RefundedItem
@@ -95,3 +95,29 @@ def test_seeded_history_is_the_same_on_both_sides(seeded, payments_conn):
     assert [(ref, *rest) for ref, *rest in intents] == [(str(id), *rest) for id, *rest in refunds]
     items = sum(seeded.scalars(select(RefundIntent.item_ids)), [])
     assert sorted(items) == sorted(payments_conn.scalars(select(RefundedItem.order_item_id)))
+
+
+# --- Matching the customer's words to items ---
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (["vitamins"], [1]),  # The order says "pack", the customer uses the plural.
+        (["vitamin"], [1]),
+        (["Wine Glasses"], [2]),
+        (["wine glass"], [2]),
+        (["sock"], [3]),
+        (["socks", "vitamins"], [3, 1]),
+        (["glass"], []),  # Two items: ask.
+        (["glasses"], [2]),
+        (["shoes"], []),
+        (["s"], []),
+        ([" "], []),
+        (["socks", "shoes"], []),
+    ],
+)
+def test_item_names_match_in_singular_and_plural(names, expected):
+    items = [(1, "Vitamin pack"), (2, "Wine glasses set"), (3, "Merino socks"), (4, "Glass jar")]
+    order = OrderFacts(1, 5000, 0, None, tuple(Item(id, 1000, name=name) for id, name in items))
+    assert match_items(order, names, whole_order=False) == expected

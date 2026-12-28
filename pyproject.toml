@@ -26,7 +26,7 @@ packages = ["src/refund_agent"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["tests", "."]
 markers = ["live: calls the real model and costs money"]
 addopts = "-m 'not live'"
 

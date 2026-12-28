@@ -28,7 +28,8 @@ PROMPTS = {
 
 - order_id: the order number the customer gives for this request, or null if they give none.
 - items: the items they want a refund for, as they appear in the order. Use short singular names
-  taken from the customer's words, such as "mug" or "gel pen". If they received something else than
+  taken from the customer's words, such as "mug" or "gel pen", without words about its condition or
+  how it was sold, such as "broken", "sealed" or "clearance". If they received something else than
   they ordered, name what they ordered. Leave out items they want to keep. Empty if they name none.
 - whole_order: true only if they clearly ask for a refund of everything in the order.
 - opened: whether the item itself has been opened or used. true if they say so or describe using it,
@@ -62,10 +63,14 @@ The decision is already made and cannot change.
 }
 
 
+def cost_usd(name: str, usage) -> Decimal:
+    input_price, output_price = PRICES[name]
+    return (usage.input_tokens * input_price + usage.output_tokens * output_price) / 1_000_000
+
+
 class ClaudeModel:
     def __init__(self, name: str, api_key: str, http_client=None):
         self.name = name
-        self.input_price, self.output_price = PRICES[name]
         # The SDK retries rate limits and network errors twice. After that the job itself is retried.
         self.client = anthropic.Anthropic(api_key=api_key, timeout=60, max_retries=2, http_client=http_client)
 
@@ -88,5 +93,5 @@ class ClaudeModel:
             text=texts[-1] if usable else "",
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
-            cost_usd=(usage.input_tokens * self.input_price + usage.output_tokens * self.output_price) / 1_000_000,
+            cost_usd=cost_usd(self.name, usage),
         )

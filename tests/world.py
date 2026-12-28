@@ -2,15 +2,24 @@
 
 import multiprocessing
 import os
+import socket
+import subprocess
+import sys
+import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 
-from sqlalchemy import Engine, text
+import httpx2
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Engine, create_engine, text
 
 from refund_agent.app import reviews, tickets
 from refund_agent.app.model import FakeModel
 from refund_agent.app.policy import policy_sections
 from refund_agent.app.worker import Settings, run_worker
+from refund_agent.app.workflow import setup_checkpoints
 
 CRASH_EXIT_CODE = 137
 FAST = Settings(lease_seconds=0.6, poll_seconds=0.02, backoff_seconds=0.02, max_attempts=20)
@@ -19,6 +28,50 @@ FAST = Settings(lease_seconds=0.6, poll_seconds=0.02, backoff_seconds=0.02, max_
 def whole_policy():
     """In place of the embedding model, which would slow down hundreds of short-lived workers."""
     return lambda _text: policy_sections()
+
+
+def alembic_config(service: str, url: str) -> Config:
+    config = Config("alembic.ini", ini_section=service)
+    config.attributes["url"] = url
+    return config
+
+
+def migrated_engine(service: str, url: str):
+    # Guard: these fixtures drop every table, so never point them at real data.
+    assert url.endswith("/refund_test"), "tests must use the refund_test database"
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text(f"DROP SCHEMA IF EXISTS {service} CASCADE"))
+        conn.execute(text(f"CREATE SCHEMA {service}"))
+    command.upgrade(alembic_config(service, url), "head")
+    return engine
+
+
+@contextmanager
+def running_payments(database_url):
+    """The real payments service, in its own process."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "refund_agent.payments.api:app", "--port", str(port), "--log-level", "warning"],
+        env=os.environ | {"DATABASE_URL": database_url},
+    )
+    url = f"http://127.0.0.1:{port}"
+    for _ in range(100):
+        try:
+            httpx2.get(f"{url}/health").raise_for_status()
+            break
+        except httpx2.HTTPError:
+            time.sleep(0.05)
+    else:
+        server.kill()
+        raise RuntimeError("the payments service did not start")
+    try:
+        yield url
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
 
 
 def _worker_process(database_url, payments_url, make_model, load_policy, settings, crash_at, max_jobs):
@@ -142,3 +195,14 @@ class World:
             "SELECT 1 FROM app.tickets t FULL JOIN (SELECT * FROM app.refund_intents WHERE status = 'succeeded') i"
             " ON i.ticket_id = t.id WHERE (t.status = 'refunded') IS DISTINCT FROM (i.id IS NOT NULL)"
         )
+
+
+@contextmanager
+def open_world(app_url: str, payments_url: str):
+    """An empty system on the test database, for use outside pytest."""
+    app, payments = migrated_engine("app", app_url), migrated_engine("payments", payments_url)
+    setup_checkpoints(app_url)
+    with running_payments(payments_url) as server_url:
+        yield World(app, payments, app_url, server_url)
+    app.dispose()
+    payments.dispose()

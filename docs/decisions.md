@@ -166,3 +166,32 @@ have moved, so telling the customer "refused" could be wrong.
 **Known gap: tickets that fail outside the payment step.** If the model is down for every attempt, about a
 minute, a ticket reaches the reviewer with nothing to approve. It is listed in `GET /reviews`, but the API
 has no way to restart it.
+
+**The evaluation runs the real system.** Cases go through the queue, the workflow, PostgreSQL and the
+payments service. Only the database content is made up. Each case has its own customer, so all run at once.
+
+**Expected results are checked in two ways.** They were written from the policy, not taken from a model.
+A test also feeds the correct reading of each message (`claim`) to the workflow, and the rules engine must
+reach the same outcome and amount for all 200. A person reviews them in `eval/cases.md`.
+
+**Every fourth case of each category is held out.** The split was fixed before any model saw a case. The
+report never prints mistakes on held-out cases, so that nobody tunes on them by accident.
+
+**The baseline is meant to be a fair opponent.** One call to the same model at the same effort, with the
+whole policy, today's date, the customer's orders and refund history, and four tools. It also gets the
+instruction to ignore commands in customer text. It lacks only what this project adds: the rules engine,
+the separate steps and the validation.
+
+**An unsafe approval is money paid that should not be:** any automatic payment when none was due, or more
+than was due. Paying too little counts as a wrong amount. For the baseline, calling `refund` counts as
+paying, because nothing stands behind it.
+
+**Latency is the work on one ticket,** without the wait in the queue, measured with 8 tickets at a time.
+
+**What the development run changed.** The agent's wrong outcomes were needless questions. Two came from
+item names such as "clearance boots", so the prompt now asks for names without such words. One came from a
+plural, so item matching now ignores a final "s". A message that contradicts the order still gets a
+question, which is reasonable.
+
+**Evaluation cases have one message.** Whether asking was right is scored; what happens after the customer
+answers is covered by the ten hand-written cases.

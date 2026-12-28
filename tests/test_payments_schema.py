@@ -5,7 +5,7 @@ from alembic import command
 from sqlalchemy import insert, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
-from conftest import alembic_config
+from world import alembic_config
 from refund_agent.payments.models import Charge, Refund, RefundedItem
 
 

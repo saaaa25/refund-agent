@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import Connection, select
 
 from refund_agent.app.models import Order, OrderItem, RefundIntent
@@ -46,9 +48,15 @@ def match_items(order: OrderFacts, names: list[str], whole_order: bool) -> list[
     if whole_order or (not names and len(order.items) == 1):
         return [item.id for item in order.items]
     item_ids = []
-    for name in (name.strip().lower() for name in names):
-        matches = [item.id for item in order.items if name and (name in item.name.lower() or item.name.lower() in name)]
+    known = [(item.id, _singular(item.name)) for item in order.items]
+    for name in map(_singular, names):
+        matches = [id for id, known_name in known if name and (name in known_name or known_name in name)]
         if len(matches) != 1:
             return []  # Unknown or ambiguous: never guess.
         item_ids += matches
     return item_ids
+
+
+def _singular(name: str) -> str:
+    """Rough, but both sides get the same treatment: "Vitamins" and "vitamin" become equal."""
+    return re.sub(r"(?<=\w\w\w)s\b", "", name.strip().lower())
