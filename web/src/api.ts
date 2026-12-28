@@ -29,6 +29,7 @@ export type Review = {
   reason: string | null
   verdict: Verdict | null
   allowed: Verdict[]
+  can_retry: boolean
   order: Order | null
   policy: { id: string; title: string; text: string }[]
 }

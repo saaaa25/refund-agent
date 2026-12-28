@@ -41,7 +41,8 @@ def run_agent(world, cases: list[dict], model, workers: int) -> list[dict]:
         outcome, amount, reason = decision[0] if decision else ("escalate", None, "The agent failed.")
         [usage] = world.rows(
             "SELECT count(*) AS calls, coalesce(sum(input_tokens), 0) AS input, coalesce(sum(output_tokens), 0) AS output,"
-            " coalesce(sum(cost_usd), 0) AS cost FROM app.model_calls WHERE ticket_id = :id",
+            " coalesce(sum(cost_usd), 0) AS cost,"
+            " string_agg(DISTINCT model, ', ') AS model FROM app.model_calls WHERE ticket_id = :id",
             id=id,
         )
         assessments = world.rows("SELECT payload FROM app.events WHERE ticket_id = :id AND type = 'assessment'", id=id)
@@ -58,6 +59,7 @@ def run_agent(world, cases: list[dict], model, workers: int) -> list[dict]:
                 "paid_cents": int(paid[0][0]),
                 "reason": reason,
                 "assessment": assessments[0].payload if assessments else None,
+                "model": usage.model,
                 "calls": usage.calls,
                 "input_tokens": int(usage.input),
                 "output_tokens": int(usage.output),

@@ -94,4 +94,5 @@ class ClaudeModel:
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
             cost_usd=cost_usd(self.name, usage),
+            model=response.model,
         )

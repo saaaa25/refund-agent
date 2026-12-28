@@ -70,6 +70,8 @@ export function describe({ type, payload: p }: TicketEvent): Line {
       }
     case 'review':
       return { kind: 'person', title: `Reviewer ${p.verdict} it`, detail: p.note ?? undefined }
+    case 'retry':
+      return { kind: 'person', title: 'Reviewer started it again' }
     case 'job_recovered':
       return {
         kind: 'recovery',

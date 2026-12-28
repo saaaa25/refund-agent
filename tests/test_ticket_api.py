@@ -111,13 +111,21 @@ def test_approve_twice_over_http(client, world, waiting):
 
 
 def test_a_ticket_whose_job_failed_stays_visible_to_the_reviewer(client, world):
-    """It has no decision yet, so there is nothing to approve, but it must not disappear."""
+    """It has no decision yet, so there is nothing to approve, but it can be tried again."""
     ticket_id = open_ticket(client)
     with world.app.begin() as conn:
         conn.exec_driver_sql("UPDATE app.jobs SET attempts = 99")
     world.work_until_idle()
     [item] = client.get("/reviews", headers=auth("rev")).json()
     assert (item["ticket_id"], item["decision_id"], item["amount_cents"]) == (ticket_id, None, None)
+    assert (item["allowed"], item["can_retry"]) == ([], True)
+
+    url = f"/tickets/{ticket_id}/retry"
+    assert client.post(url, headers=auth("one")).status_code == 403
+    assert client.post("/tickets/424242/retry", headers=auth("rev")).status_code == 404
+    assert [client.post(url, headers=auth("rev")).status_code for _ in range(2)] == [202, 409]
+    world.work_until_idle()
+    assert world.status(ticket_id) == "refunded"
 
 
 def test_customers_cannot_review(client, world, waiting):
@@ -167,7 +175,7 @@ def test_review_shows_the_order_the_policy_and_the_possible_verdicts(client, wai
     assert item["order"]["items"] == [{"name": "Wireless headphones", "price_cents": 12000, "final_sale": False}]
     assert [section["id"] for section in item["policy"]] == ["2.1", "3.1"]
     assert "50.00 USD" in item["policy"][1]["text"]
-    assert item["allowed"] == ["approved", "rejected"]
+    assert (item["allowed"], item["can_retry"]) == (["approved", "rejected"], False)
 
 
 def test_without_an_amount_only_rejecting_is_offered(client, world):

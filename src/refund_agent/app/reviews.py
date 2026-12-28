@@ -7,7 +7,7 @@ from refund_agent.app.models import Approval, Decision, Message, Order, OrderIte
 from refund_agent.app.policy import policy_sections
 from refund_agent.app.queue import enqueue, record_event
 from refund_agent.app.store import orders_with_items
-from refund_agent.app.tickets import set_status
+from refund_agent.app.tickets import TicketNotFound, set_status
 
 # An automatic refund only gets here if its payment did not go through. Approving retries it, but it
 # cannot be rejected: the money may already have moved.
@@ -68,6 +68,21 @@ def record_verdict(conn: Connection, decision_id: int, reviewer: str, verdict: s
         enqueue(conn, ticket.id)
 
 
+def retry(conn: Connection, ticket_id: int, reviewer: str) -> None:
+    """Start a ticket again that failed, for example during a model outage.
+
+    Only if there is nothing to approve or reject, so this never replaces a review.
+    """
+    ticket = conn.execute(select(Ticket.__table__).where(Ticket.id == ticket_id).with_for_update()).one_or_none()
+    if ticket is None:
+        raise TicketNotFound
+    if not any(item["ticket_id"] == ticket_id and item["can_retry"] for item in waiting_reviews(conn)):
+        raise CannotReview("this request did not fail, so it cannot be tried again")
+    record_event(conn, ticket_id, "retry", reviewer=reviewer)
+    set_status(conn, ticket_id, "processing")
+    enqueue(conn, ticket_id)
+
+
 def verdict_on(conn: Connection, decision_id: int) -> str | None:
     return conn.scalar(select(Approval.verdict).where(Approval.decision_id == decision_id))
 
@@ -102,18 +117,20 @@ def waiting_reviews(conn: Connection) -> list[dict]:
         .where(Ticket.status == "waiting_review")
         .order_by(Ticket.updated_at, Ticket.id)
     ).all()
-    return [
-        row._asdict()
-        | {
+    reviews = []
+    for row in waiting:
+        allowed = allowed_verdicts(row.outcome, row.amount_cents, row.verdict)
+        details = {
             "items": conn.scalars(
                 select(OrderItem.name).where(OrderItem.id.in_(row.item_ids or [])).order_by(OrderItem.id)
             ).all(),
             "order": next(iter(orders_with_items(conn, Order.id == row.order_id)), None),
             "policy": [section for section in policy_sections() if section["id"] in (row.policy_refs or [])],
-            "allowed": allowed_verdicts(row.outcome, row.amount_cents, row.verdict),
+            "allowed": allowed,
+            "can_retry": not allowed,  # The agent failed. Its latest decision, if any, is not up for review.
             "messages": conn.execute(
                 select(Message.__table__).where(Message.ticket_id == row.ticket_id).order_by(Message.id)
             ).all(),
         }
-        for row in waiting
-    ]
+        reviews.append(row._asdict() | details)
+    return reviews

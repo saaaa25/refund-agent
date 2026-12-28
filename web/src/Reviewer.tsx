@@ -92,17 +92,19 @@ function ReviewPanel({ user, review, done }: { user: string; review: Review; don
   // An approved or automatic refund only comes back here if its payment did not go through.
   const isRetry = review.verdict === 'approved' || review.outcome === 'refund'
 
-  async function decide(verdict: Verdict) {
+  async function send(path: string, body: object) {
     setSending(true)
     setProblem('')
     try {
-      await request(user, `/reviews/${review.decision_id}`, { verdict, note: note.trim() || null })
+      await request(user, path, body)
     } catch (error) {
       setProblem((error as Error).message)
     }
     await done()
     setSending(false)
   }
+
+  const decide = (verdict: Verdict) => send(`/reviews/${review.decision_id}`, { verdict, note: note.trim() || null })
 
   const { order } = review
   return (
@@ -113,8 +115,15 @@ function ReviewPanel({ user, review, done }: { user: string; review: Review; don
           <strong className="amount">{review.amount_cents ? dollars(review.amount_cents) : 'No amount'}</strong>
           {review.items.length > 0 && <span>{review.items.join(', ')}</span>}
         </div>
-        <p>{review.reason ?? 'The agent failed before it could decide. There is nothing to approve here.'}</p>
+        <p>{review.can_retry ? 'The agent could not finish, for example because the language model was unavailable.' : review.reason}</p>
       </div>
+      {review.can_retry && (
+        <div className="actions">
+          <button className="primary" disabled={sending} onClick={() => send(`/tickets/${review.ticket_id}/retry`, {})}>
+            Try again
+          </button>
+        </div>
+      )}
       {order && (
         <p>
           <strong>Order {order.id}</strong>: {order.items.map((item) => `${item.name} ${dollars(item.price_cents)}${item.final_sale ? ' (final sale)' : ''}`).join(', ')}, shipping{' '}

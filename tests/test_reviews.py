@@ -2,11 +2,13 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from functools import partial
 from threading import Barrier
 
 import pytest
 
 from refund_agent.app import reviews
+from refund_agent.app.model import FakeModel
 from world import CRASH_EXIT_CODE, FAST
 
 HEADPHONES = "The headphones in order 1002 are broken."  # 120.00 USD: needs approval.
@@ -226,3 +228,100 @@ def test_two_approved_tickets_for_the_same_item(world):
     assert sorted([world.status(first), world.status(second)]) == ["refunded", "refused"]
     assert world.paid(1002) == [12000]
     world.assert_invariants()
+
+
+# --- Trying again after an outage ---
+
+
+class ModelIsDown(FakeModel):
+    """Cannot be reached for one step."""
+
+    def __init__(self, node):
+        self.node = node
+
+    def complete(self, node, payload, schema):
+        if node == self.node:
+            raise ConnectionError("the model is down")
+        return super().complete(node, payload, schema)
+
+
+def outage(world, node):
+    down = replace(world, make_model=partial(ModelIsDown, node))
+    down.work_until_idle(settings=replace(FAST, max_attempts=2))
+
+
+def retry(world, ticket_id):
+    with world.app.begin() as conn:
+        reviews.retry(conn, ticket_id, "reviewer")
+
+
+@pytest.mark.parametrize(
+    ("node", "customer_id", "message", "status"),
+    [
+        ("intake", 1, "My mug from order 1001 arrived broken.", "refunded"),
+        ("assess", 1, "My mug from order 1001 arrived broken.", "refunded"),
+        ("assess", 1, HEADPHONES, "waiting_review"),
+        # Decided, but the outage hit while the reply was written.
+        ("notify", 2, "The jacket from order 1004 arrived broken.", "refused"),
+    ],
+)
+def test_after_a_model_outage_the_ticket_can_be_tried_again(world, node, customer_id, message, status):
+    ticket_id = world.open_ticket(customer_id, message)
+    outage(world, node)
+    assert world.status(ticket_id) == "waiting_review"
+    with world.app.connect() as conn:
+        [waiting] = reviews.waiting_reviews(conn)
+    assert (waiting["allowed"], waiting["can_retry"]) == ([], True)
+
+    retry(world, ticket_id)
+    world.work_until_idle()
+    assert world.status(ticket_id) == status
+    assert len(world.replies(ticket_id)) == (0 if status == "waiting_review" else 1)
+    assert world.paid(1001) == ([2300] if status == "refunded" else [])
+    world.assert_invariants()
+
+
+def test_an_outage_after_the_customers_answer(world):
+    ticket_id = world.open_ticket(1, "My mug arrived broken.")
+    world.work_until_idle()
+    world.reply(1, ticket_id, "It is order 1001.")
+    outage(world, "assess")
+    # The latest decision is the old question. It is not something to approve.
+    retry(world, ticket_id)
+    world.work_until_idle()
+    assert world.status(ticket_id) == "refunded"
+    assert world.paid(1001) == [2300]
+    world.assert_invariants()
+
+
+def test_clicking_retry_twice_starts_one_job(world):
+    ticket_id = world.open_ticket(1, "My mug from order 1001 arrived broken.")
+    outage(world, "intake")
+    before, barrier = jobs(world, ticket_id), Barrier(2)
+
+    def click(_):
+        barrier.wait()
+        try:
+            retry(world, ticket_id)
+            return 1
+        except reviews.CannotReview:
+            return 0
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(click, range(2))) == 1
+    assert jobs(world, ticket_id) == before + 1
+    world.work_until_idle()
+    assert world.paid(1001) == [2300]
+
+
+def test_retry_is_not_a_way_around_the_review(world):
+    ticket_id = paused_ticket(world)
+    with pytest.raises(reviews.CannotReview):
+        retry(world, ticket_id)
+    world.review(ticket_id, "rejected")
+    world.work_until_idle()
+    with pytest.raises(reviews.CannotReview):
+        retry(world, ticket_id)
+    with pytest.raises(reviews.TicketNotFound):
+        retry(world, 424242)
+    assert (world.status(ticket_id), world.paid(1002)) == ("refused", [])

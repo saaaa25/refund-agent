@@ -163,9 +163,13 @@ be rejected. The reviewer's note is internal and never sent to the customer.
 **An automatic refund with no answer from payments can be retried, not rejected.** The money may already
 have moved, so telling the customer "refused" could be wrong.
 
-**Known gap: tickets that fail outside the payment step.** If the model is down for every attempt, about a
-minute, a ticket reaches the reviewer with nothing to approve. It is listed in `GET /reviews`, but the API
-has no way to restart it.
+**A failed ticket can be tried again.** If the model is down for every attempt, about a minute, a ticket
+reaches the reviewer with nothing to approve. `POST /tickets/{id}/retry` queues a new job. It works only when
+there is nothing to approve or reject, so it cannot replace a review. The ticket is locked, so two clicks
+start one job.
+
+**Results record the model name the API reports.** The name we ask for could be an alias. Held-out results
+were saved before this and hold the requested name, `claude-opus-5-6`.
 
 **The evaluation runs the real system.** Cases go through the queue, the workflow, PostgreSQL and the
 payments service. Only the database content is made up. Each case has its own customer, so all run at once.

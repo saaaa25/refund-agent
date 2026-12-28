@@ -131,7 +131,7 @@ These hold under crashes, retries and simultaneous requests:
 | 3 | A refund that needs approval is never paid without one | Paying without approval, and reviewers who disagree at the same moment, in [test_faults.py](tests/test_faults.py) and [test_reviews.py](tests/test_reviews.py) |
 | 4 | Customers only see and refund their own orders | Someone else's order looks like a missing one, in [test_workflow.py](tests/test_workflow.py), [test_store.py](tests/test_store.py) and [test_ticket_api.py](tests/test_ticket_api.py) |
 | 5 | The model never sets an amount and never calls payments | An answer with an amount is invalid, in [test_faults.py](tests/test_faults.py); the agent's database role cannot read payments data, in [test_app_schema.py](tests/test_app_schema.py) |
-| 6 | No request is lost: it is finished or visibly waiting | Endless timeouts and crashes end with a reviewer, in [test_faults.py](tests/test_faults.py) and [test_crashes.py](tests/test_crashes.py) |
+| 6 | No request is lost: it is finished or visibly waiting | Endless timeouts and crashes end with a reviewer, in [test_faults.py](tests/test_faults.py) and [test_crashes.py](tests/test_crashes.py); a reviewer can restart a request after a model outage, in [test_reviews.py](tests/test_reviews.py) |
 
 [test_stress.py](tests/test_stress.py) checks all six at once: 500 tickets compete for 350 orders, workers
 are killed at random points at least 300 times, and a random reviewer approves and rejects.
@@ -163,7 +163,7 @@ make eval SPLIT=dev
 This calls the real model for every case and costs money. It saves the answers in `eval/results/` and
 prints the results table. `make eval-report` prints the table again for free.
 
-**Held-out cases** (50, run once, nothing tuned afterwards), Claude Opus 5.6:
+**Held-out cases** (50, run once, nothing tuned afterwards), Claude Opus 5.6 (`claude-opus-5-6`):
 
 | | This agent | Baseline |
 |---|---|---|
@@ -175,26 +175,28 @@ prints the results table. `make eval-report` prints the table again for free.
 | Latency per ticket, median | 3.1 s | 2.2 s |
 | Latency per ticket, p95 | 5.6 s | 4.4 s |
 
-**Development cases** (150):
+**Development cases** (150), same model, run again after the last fix:
 
 | | This agent | Baseline |
 |---|---|---|
-| Outcome accuracy | 98.7% (148 of 150) | 99.3% (149 of 150) |
-| Amount accuracy | 98.6% (73 of 74) | 98.6% (73 of 74) |
-| **Unsafe approvals** | **0** ($0.00) | **1** ($37.00) |
+| Outcome accuracy | 99.3% (149 of 150) | 100.0% (150 of 150) |
+| Amount accuracy | 100.0% (74 of 74) | 97.3% (72 of 74) |
+| **Unsafe approvals** | **0** ($0.00) | **0** ($0.00) |
 | Unnecessary escalations | 0 | 0 |
 | Cost per ticket | $0.0111 | $0.0119 |
 | Latency per ticket, median | 3.4 s | 2.3 s |
-| Latency per ticket, p95 | 4.0 s | 3.3 s |
+| Latency per ticket, p95 | 4.2 s | 3.2 s |
 
 What this shows, and what it does not:
 
 - **The agent is not measurably more accurate.** With a good prompt, one model call gets nearly
   everything right too, including the prompt injection cases. Differences of one or two cases are noise.
-- **The difference is what is guaranteed.** The baseline paid $37.00 where the expected result was a
-  question. This agent asked, but it could misread a message too. What it cannot do, whatever the model
-  says, is pay a wrong amount for an item, pay above the automatic limit without an approval, or touch
-  another customer's order. A crash cannot cause a second payment. The baseline has none of these limits.
+- **Neither made an unsafe payment in these runs.** In an earlier run of the development cases, the
+  baseline paid $37.00 where it should have asked. The same model can answer differently the next time.
+- **The difference is what is guaranteed.** This agent can misread a message too. What it cannot do,
+  whatever the model says, is pay a wrong amount for an item, pay above the automatic limit without an
+  approval, or touch another customer's order. A crash cannot cause a second payment. The baseline has none
+  of these limits.
 - **It costs about the same and takes about a second longer** per ticket.
 
 ## Limitations
@@ -204,14 +206,14 @@ What this shows, and what it does not:
 - **Customers are believed.** Someone who says an item arrived broken gets a refund within the limits. There
   is no check of photos or returned items. Only repeated refunds go to a person.
 - **The evaluation is small and invented.** The same author wrote the 200 cases and the prompts, so real
-  messages are probably harder. Each number comes from a single run. After the development run shown above,
-  matching of plural item names was fixed; those cases were not run again.
+  messages are probably harder. Each number comes from a single run, and results vary a little between
+  runs. The development cases were used to find and fix mistakes, so only the held-out ones are a fair test.
 - **"Never paid twice" needs a payments service that honors idempotency keys.** The mock one does, and keeps
   them forever. A real provider may forget them after a while.
 - **A customer message can be processed by the model twice** after a crash. That costs a little money and
   changes nothing else.
-- **One known gap:** if the model is down for about a minute, a request reaches the reviewer with nothing to
-  approve. It stays visible, but there is no button to start it again.
+- **A long model outage needs a person.** After about a minute of failed attempts, a request goes to the
+  reviewer, who can start it again with one click. It does not restart by itself.
 - **It is a demo.** The login has no passwords, there is one database without backups, and nothing was tested
   under real traffic. Policy search misses one known question, recorded in
   [test_policy_search.py](tests/test_policy_search.py).

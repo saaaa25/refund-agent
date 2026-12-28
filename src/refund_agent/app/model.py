@@ -44,6 +44,7 @@ class ModelReply:
     input_tokens: int
     output_tokens: int
     cost_usd: Decimal = Decimal(0)
+    model: str = ""  # As the provider reports it.
 
 
 class Model(Protocol):
@@ -78,7 +79,7 @@ def ask_model(
                 insert(ModelCall).values(
                     ticket_id=job.ticket_id,
                     node=node,
-                    model=model.name,
+                    model=reply.model or model.name,
                     input_tokens=reply.input_tokens,
                     output_tokens=reply.output_tokens,
                     latency_ms=latency_ms,
@@ -91,7 +92,7 @@ def ask_model(
                 job.ticket_id,
                 "model_call",
                 node=node,
-                model=model.name,
+                model=reply.model or model.name,
                 input_tokens=reply.input_tokens,
                 output_tokens=reply.output_tokens,
                 latency_ms=latency_ms,

@@ -13,7 +13,7 @@ const summary = { id: 7, customer_id: 1, order_id: 1002, status: 'waiting_review
 const message = { role: 'customer', content: 'Broken headphones <b>now</b>', created_at: NOW }
 const review: Review = {
   ticket_id: 7, decision_id: 3, outcome: 'escalate', amount_cents: 12000, items: ['Wireless headphones'],
-  reason: 'The amount is above the automatic limit.', verdict: null, allowed: ['approved', 'rejected'], order: null,
+  reason: 'The amount is above the automatic limit.', verdict: null, allowed: ['approved', 'rejected'], can_retry: false, order: null,
   policy: [{ id: '3.1', title: 'Larger refunds', text: 'Anything above 50.00 USD needs a reviewer.' }],
 }
 
@@ -87,7 +87,7 @@ test('a reviewer sees the amount, reason and policy, and approves', async () => 
 const LIMITED: [string, Partial<Review>, string[]][] = [
   ['only rejecting without an amount', { amount_cents: null, allowed: ['rejected'] }, ['Reject']],
   ['a retry after a failed payment', { verdict: 'approved', allowed: ['approved'] }, ['Try the payment again']],
-  ['nothing if the agent never decided', { decision_id: null, outcome: null, reason: null, amount_cents: null, allowed: [] }, []],
+  ['trying again if the agent never decided', { decision_id: null, outcome: null, reason: null, amount_cents: null, allowed: [], can_retry: true }, ['Try again']],
 ]
 
 test.each(LIMITED)('a reviewer is offered %s', async (_, changes, buttons) => {
@@ -96,6 +96,14 @@ test.each(LIMITED)('a reviewer is offered %s', async (_, changes, buttons) => {
   const amount = await screen.findByText(changes.amount_cents === null ? 'No amount' : '$120.00')
   const panel = amount.closest('.review') as HTMLElement
   expect(within(panel).queryAllByRole('button').map((button) => button.textContent)).toEqual(buttons)
+})
+
+test('a reviewer restarts a request after an outage', async () => {
+  answers['GET /reviews'] = [{ ...review, decision_id: null, outcome: null, reason: null, amount_cents: null, allowed: [], can_retry: true }]
+  answers['POST /tickets/7/retry'] = null
+  show('#/reviewer/7')
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(posts()).toMatchObject([{ path: '/tickets/7/retry', user: 'reviewer' }]))
 })
 
 test('switching users never shows the data of the one before', async () => {

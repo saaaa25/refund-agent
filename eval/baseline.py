@@ -117,6 +117,7 @@ def run_baseline(cases: list[dict], client: anthropic.Anthropic, model_name: str
             "amount_cents": amount,
             "paid_cents": amount if answer and answer.name == "refund" else 0,
             "reason": (answer.input.get("reason") or answer.input.get("question")) if answer else response.stop_reason,
+            "model": response.model,
             "calls": 1,
             "input_tokens": response.usage.input_tokens,
             "output_tokens": response.usage.output_tokens,

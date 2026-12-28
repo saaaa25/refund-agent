@@ -132,6 +132,7 @@ class ReviewOut(BaseModel):
     reason: str | None
     verdict: str | None
     allowed: list[Literal["approved", "rejected"]]
+    can_retry: bool
     order: OrderOut | None
     policy: list[PolicySection]
 
@@ -216,6 +217,17 @@ def get_events(ticket_id: int, engine: EngineDep) -> list[EventOut]:
 def get_reviews(engine: EngineDep) -> list[ReviewOut]:
     with engine.connect() as conn:
         return reviews.waiting_reviews(conn)
+
+
+@app.post("/tickets/{ticket_id}/retry", status_code=202, dependencies=[Depends(require_reviewer)])
+def retry_ticket(ticket_id: int, engine: EngineDep) -> None:
+    try:
+        with engine.begin() as conn:
+            reviews.retry(conn, ticket_id, REVIEWER)
+    except tickets.TicketNotFound:
+        raise HTTPException(404, "ticket not found") from None
+    except reviews.CannotReview as error:
+        raise HTTPException(409, str(error)) from None
 
 
 @app.get("/metrics/summary", dependencies=[Depends(require_reviewer)])

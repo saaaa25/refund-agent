@@ -42,6 +42,7 @@ def test_returns_text_tokens_and_cost():
     reply = model.complete("intake", {"conversation": CONVERSATION}, Intent)
     assert json.loads(reply.text) == INTENT
     assert (reply.input_tokens, reply.output_tokens) == (1000, 200)
+    assert reply.model == "claude-opus-5-6"  # As the API reports it, not as we asked.
     # 1000 x $4 and 200 x $20 per million tokens.
     assert reply.cost_usd == Decimal("0.008")
 
