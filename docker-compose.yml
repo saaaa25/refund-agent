@@ -60,6 +60,9 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://app:${APP_DB_PASSWORD}@db/refund
       PAYMENTS_URL: http://payments:8000
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # Crash testing: the worker exits hard at this point. See src/refund_agent/app/crash.py.
       CRASH_AT: ${CRASH_AT:-}
     restart: unless-stopped
@@ -68,13 +71,16 @@ services:
       api: {condition: service_healthy}  # It creates the tables.
       payments: {condition: service_healthy}
 
-  # Only started by `make test`.
+  # Only started by `make test` and `make cases`.
   test:
     build: {context: ., target: test}
     profiles: [test]
     environment:
       APP_TEST_DATABASE_URL: postgresql+psycopg://app:${APP_DB_PASSWORD}@db/refund_test
       PAYMENTS_TEST_DATABASE_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD}@db/refund_test
+      # Used by `make cases` only.
+      MODEL_NAME: ${MODEL_NAME:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on: {db: {condition: service_healthy}}
 
 volumes:

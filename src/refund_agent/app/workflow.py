@@ -23,10 +23,9 @@ from sqlalchemy.dialects.postgresql import insert
 
 from refund_agent.app.crash import crash_point
 from refund_agent.app.idempotency import refund_key
-from refund_agent.app.model import Assessment, Intent, Model, Reply, ask_model
+from refund_agent.app.model import Assessment, Intent, Model, Reply, ask_model, customer_text
 from refund_agent.app.models import Approval, Decision, Message, RefundIntent, Ticket
 from refund_agent.app.payments_client import PaymentRejected, PaymentsClient
-from refund_agent.app.policy import policy_sections
 from refund_agent.app.queue import ClaimedJob, record_event, require_lease
 from refund_agent.app.rules import Claim, RuleDecision, Rules, decide as apply_rules
 from refund_agent.app.store import match_items, order_facts
@@ -42,13 +41,14 @@ class NotApproved(Exception):
 class Context:
     engine: Engine
     model: Model
+    find_policy: Callable[[str], list[dict]]
     payments: PaymentsClient
     rules: Rules
     clock: Clock
     job: ClaimedJob
 
-    def ask(self, node, payload, schema):
-        return ask_model(self.engine, self.job, self.model, node, payload, schema)
+    def ask(self, node, payload, schema, **checks):
+        return ask_model(self.engine, self.job, self.model, node, payload, schema, **checks)
 
 
 class State(TypedDict, total=False):
@@ -69,7 +69,7 @@ class State(TypedDict, total=False):
 
 
 def intake(state: State, ctx: Context) -> State:
-    intent = ctx.ask("intake", {"customer_messages": _customer_messages(ctx)}, Intent)
+    intent = ctx.ask("intake", {"conversation": _conversation(ctx)}, Intent)
     # A ticket keeps its state between customer replies, so clear what the last round left.
     return {
         "intent": intent and intent.model_dump(),
@@ -95,13 +95,17 @@ def identify_order(state: State, ctx: Context) -> State:
 
 
 def retrieve_policy(state: State, ctx: Context) -> State:
-    # The whole policy for now. Milestone 5 picks the relevant sections with embeddings.
-    return {"policy": policy_sections()}
+    return {"policy": ctx.find_policy(customer_text(_conversation(ctx)))}
 
 
 def assess(state: State, ctx: Context) -> State:
-    payload = {"customer_messages": _customer_messages(ctx), "policy": state["policy"]}
-    assessment = ctx.ask("assess", payload, Assessment)
+    payload = {"conversation": _conversation(ctx), "policy": state["policy"]}
+    given = {section["id"] for section in state["policy"]}
+    assessment = ctx.ask("assess", payload, Assessment, is_valid=lambda answer: given.issuperset(answer.policy_refs))
+    if assessment:
+        with ctx.engine.begin() as conn:
+            require_lease(conn, ctx.job)
+            record_event(conn, ctx.job.ticket_id, "assessment", **assessment.model_dump())
     return {"assessment": assessment and assessment.model_dump()}
 
 
@@ -197,8 +201,9 @@ def notify(state: State, ctx: Context) -> State:
     reason = "A refund for this was already made or is on its way." if state["result"] == "duplicate" else decision.reason
     payload = {"outcome": "refunded" if paid else "refused", "amount_usd": amount, "reason": reason}
 
-    reply = ctx.ask("notify", payload, Reply)
-    if reply and _amounts_in(reply.text) == ({amount} if paid else set()):
+    expected = {amount} if paid else set()
+    reply = ctx.ask("notify", payload, Reply, is_valid=lambda answer: _amounts_in(answer.text) == expected)
+    if reply:
         text = reply.text
     elif paid:
         text = f"We have refunded ${amount} to your original payment method."
@@ -218,15 +223,12 @@ def _customer_id(conn: Connection, ctx: Context) -> int:
     return conn.scalar(select(Ticket.customer_id).where(Ticket.id == ctx.job.ticket_id))
 
 
-def _customer_messages(ctx: Context) -> list[str]:
+def _conversation(ctx: Context) -> list[dict]:
     with ctx.engine.connect() as conn:
-        return list(
-            conn.scalars(
-                select(Message.content)
-                .where(Message.ticket_id == ctx.job.ticket_id, Message.role == "customer")
-                .order_by(Message.id)
-            )
+        messages = conn.execute(
+            select(Message.role, Message.content).where(Message.ticket_id == ctx.job.ticket_id).order_by(Message.id)
         )
+        return [{"from": message.role, "text": message.content} for message in messages]
 
 
 def _judge(conn: Connection, state: State, ctx: Context) -> RuleDecision:

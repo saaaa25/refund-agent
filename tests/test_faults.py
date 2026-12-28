@@ -14,13 +14,14 @@ from refund_agent.app import queue, workflow
 from refund_agent.app.model import FakeModel, ModelReply
 from refund_agent.app.payments_client import PaymentsClient
 from refund_agent.app.worker import Worker
-from world import FAST
+from world import FAST, whole_policy
 
 MUG = "My mug from order 1001 arrived broken."
 
 
 def make_worker(world, *, model=None, payments=None, settings=FAST):
-    return Worker(world.app_url, payments or PaymentsClient(world.payments_url), model or FakeModel(), settings)
+    payments = payments or PaymentsClient(world.payments_url)
+    return Worker(world.app_url, payments, model or FakeModel(), whole_policy(), settings)
 
 
 class LosesAnswers(PaymentsClient):
@@ -153,10 +154,10 @@ class Scripted(FakeModel):
     def __init__(self, node, *texts):
         self.node, self.texts = node, list(texts)
 
-    def complete(self, node, payload):
+    def complete(self, node, payload, schema):
         if node == self.node and self.texts:
             return ModelReply(self.texts.pop(0), 1, 1)
-        return super().complete(node, payload)
+        return super().complete(node, payload, schema)
 
 
 @pytest.mark.parametrize("node", ["intake", "assess"])
@@ -167,6 +168,50 @@ def test_invalid_model_output_is_retried_once_then_escalated(world, node, bad_an
         worker.run(stop_when_idle=True)
     assert world.status(ticket_id) == status
     world.assert_invariants()
+
+
+@pytest.mark.parametrize(("bad_answers", "status"), [(1, "refunded"), (2, "waiting_review")])
+def test_citing_a_section_it_was_not_given_is_invalid_output(world, bad_answers, status):
+    ticket_id = world.open_ticket(1, MUG)
+    answer = json.dumps({"reason": "damaged", "confidence": 1, "policy_refs": ["2.1", "9.9"]})
+    with make_worker(world, model=Scripted("assess", *[answer] * bad_answers)) as worker:
+        worker.run(stop_when_idle=True)
+    assert world.status(ticket_id) == status
+    world.assert_invariants()
+
+
+def test_model_sees_both_sides_of_the_conversation(world):
+    """Without the question, an answer such as "Yes" means nothing."""
+    seen = []
+
+    class Recorder(FakeModel):
+        def complete(self, node, payload, schema):
+            seen.append((node, payload))
+            return super().complete(node, payload, schema)
+
+    ticket_id = world.open_ticket(1, "My mug arrived broken.")
+    with make_worker(world, model=Recorder()) as worker:
+        worker.run(stop_when_idle=True)
+        world.reply(1, ticket_id, "It was order 1001.")
+        seen.clear()
+        worker.run(stop_when_idle=True)
+    [question, _] = world.replies(ticket_id)
+    conversation = [
+        {"from": "customer", "text": "My mug arrived broken."},
+        {"from": "agent", "text": question},
+        {"from": "customer", "text": "It was order 1001."},
+    ]
+    assert [payload["conversation"] for node, payload in seen if node in ("intake", "assess")] == [conversation] * 2
+
+
+def test_policy_is_searched_with_the_customers_words(world):
+    searched = []
+    ticket_id = world.open_ticket(1, MUG)
+    with make_worker(world) as worker:
+        worker.find_policy = lambda text: searched.append(text) or [{"id": "2.1", "title": "T", "text": "Only this."}]
+        worker.run(stop_when_idle=True)
+    assert searched == [MUG]
+    assert world.status(ticket_id) == "refunded"
 
 
 def test_invariant_5_model_cannot_add_an_amount(world):

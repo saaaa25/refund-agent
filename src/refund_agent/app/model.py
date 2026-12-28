@@ -3,6 +3,7 @@
 import json
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol, TypeVar
@@ -48,17 +49,28 @@ class ModelReply:
 class Model(Protocol):
     name: str
 
-    def complete(self, node: str, payload: dict) -> ModelReply: ...
+    def complete(self, node: str, payload: dict, schema: type[BaseModel]) -> ModelReply: ...
 
 
 T = TypeVar("T", bound=BaseModel)
 
 
-def ask_model(engine: Engine, job: ClaimedJob, model: Model, node: str, payload: dict, schema: type[T]) -> T | None:
-    """Return validated output, or None if the model was invalid twice."""
+def ask_model(
+    engine: Engine,
+    job: ClaimedJob,
+    model: Model,
+    node: str,
+    payload: dict,
+    schema: type[T],
+    is_valid: Callable[[T], bool] = lambda _: True,
+) -> T | None:
+    """Return validated output, or None if the model was invalid twice.
+
+    `is_valid` checks what a schema cannot, such as whether the answer matches the payload.
+    """
     for _ in range(2):
         started = time.monotonic()
-        reply = model.complete(node, payload)
+        reply = model.complete(node, payload, schema)
         latency_ms = round((time.monotonic() - started) * 1000)
         with engine.begin() as conn:
             require_lease(conn, job)
@@ -74,10 +86,16 @@ def ask_model(engine: Engine, job: ClaimedJob, model: Model, node: str, payload:
                 )
             )
         try:
-            return schema.model_validate_json(reply.text)
+            output = schema.model_validate_json(reply.text)
         except ValidationError:
             continue
+        if is_valid(output):
+            return output
     return None
+
+
+def customer_text(conversation: list[dict]) -> str:
+    return "\n".join(turn["text"] for turn in conversation if turn["from"] == "customer")
 
 
 class FakeModel:
@@ -88,12 +106,12 @@ class FakeModel:
 
     name = "fake"
 
-    def complete(self, node: str, payload: dict) -> ModelReply:
+    def complete(self, node: str, payload: dict, schema: type[BaseModel]) -> ModelReply:
         answer = getattr(self, f"_{node}")(payload)
         return ModelReply(json.dumps(answer), input_tokens=0, output_tokens=0)
 
     def _intake(self, payload):
-        said = " ".join(payload["customer_messages"])
+        said = customer_text(payload["conversation"])
         numbers = re.findall(r"\b\d{3,5}\b", said)
         opened = None
         if re.search(r"\bunopened\b|\bnot opened\b", said, re.I):
@@ -108,7 +126,7 @@ class FakeModel:
         }
 
     def _assess(self, payload):
-        said = " ".join(payload["customer_messages"]).lower()
+        said = customer_text(payload["conversation"]).lower()
         for words, reason in [
             ("never arrived", "not_received"),
             ("broken", "damaged"),

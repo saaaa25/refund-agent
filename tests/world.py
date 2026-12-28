@@ -2,21 +2,31 @@
 
 import multiprocessing
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import Engine, text
 
 from refund_agent.app import tickets
+from refund_agent.app.model import FakeModel
+from refund_agent.app.policy import policy_sections
 from refund_agent.app.worker import Settings, run_worker
 
 CRASH_EXIT_CODE = 137
 FAST = Settings(lease_seconds=0.6, poll_seconds=0.02, backoff_seconds=0.02, max_attempts=20)
 
 
-def _worker_process(database_url, payments_url, settings, crash_at, max_jobs):
+def whole_policy():
+    """In place of the embedding model, which would slow down hundreds of short-lived workers."""
+    return lambda _text: policy_sections()
+
+
+def _worker_process(database_url, payments_url, make_model, load_policy, settings, crash_at, max_jobs):
     if crash_at:
         os.environ["CRASH_AT"] = crash_at
-    run_worker(database_url, payments_url, settings, max_jobs=max_jobs, stop_when_idle=True)
+    run_worker(
+        database_url, payments_url, make_model(), load_policy(), settings, max_jobs=max_jobs, stop_when_idle=True
+    )
 
 
 @dataclass
@@ -25,6 +35,9 @@ class World:
     payments: Engine
     app_url: str
     payments_url: str
+    # Called inside each worker process.
+    make_model: Callable = FakeModel
+    load_policy: Callable = whole_policy
 
     def open_ticket(self, customer_id: int, message: str) -> int:
         with self.app.begin() as conn:
@@ -37,15 +50,16 @@ class World:
     def start_worker(self, crash_at=None, settings=FAST, max_jobs=None):
         """A separate process, forked so that hundreds of them start quickly."""
         process = multiprocessing.get_context("fork").Process(
-            target=_worker_process, args=(self.app_url, self.payments_url, settings, crash_at, max_jobs)
+            target=_worker_process,
+            args=(self.app_url, self.payments_url, self.make_model, self.load_policy, settings, crash_at, max_jobs),
         )
         process.start()
         return process
 
-    def work_until_idle(self, workers=1, settings=FAST) -> None:
+    def work_until_idle(self, workers=1, settings=FAST, timeout=30) -> None:
         processes = [self.start_worker(settings=settings) for _ in range(workers)]
         for process in processes:
-            process.join(timeout=30)
+            process.join(timeout=timeout)
             assert process.exitcode == 0
 
     def rows(self, sql: str, engine: Engine | None = None, **params):

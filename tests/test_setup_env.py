@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
+FILLED_IN_BY_HAND = ["MODEL_PROVIDER", "MODEL_NAME", "ANTHROPIC_API_KEY"]
 EXAMPLE = (ROOT / ".env.example").read_text()
 
 
@@ -18,9 +19,17 @@ def test_example_has_only_empty_values():
     assert assignments and all(re.fullmatch(r"[A-Z0-9_]+=", line) for line in assignments)
 
 
+def test_model_settings_are_left_for_the_user(tmp_path):
+    # A random API key would look like a real one and fail far from here.
+    (tmp_path / ".env.example").write_text(EXAMPLE)
+    for _ in range(2):
+        values = run_setup(tmp_path)
+        assert [values[name] for name in FILLED_IN_BY_HAND] == ["", "", ""]
+
+
 def test_generates_distinct_private_secrets(tmp_path):
     (tmp_path / ".env.example").write_text(EXAMPLE)
-    values = list(run_setup(tmp_path).values())
+    values = [value for name, value in run_setup(tmp_path).items() if name not in FILLED_IN_BY_HAND]
     assert all(len(value) == 48 for value in values)
     assert len(set(values)) == len(values)
     assert (tmp_path / ".env").stat().st_mode & 0o077 == 0

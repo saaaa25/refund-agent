@@ -103,3 +103,37 @@ decided or paid at that point, so a bad sentence must not hold it up.
 
 **Checkpoints may only contain plain data.** The serializer is set to refuse custom types from the
 database, as the LangGraph security notes advise.
+
+**The fake model is the default.** `make up` must work without an account, and must never spend money
+unasked. The worker logs which model it uses. A wrong setting or missing key stops it at once.
+
+**Claude Opus 5.6 at low effort.** Reading a short message needs little reasoning. Whether a cheaper
+model does as well is a question for the evaluation milestone. A model needs a listed price before it
+can be used, so that no call is recorded without its cost.
+
+**A model refusal goes to a person.** Anthropic can rerun a refused request on another model. That is
+left off: the workflow already retries once and then escalates, and one model per ticket keeps cost
+and evaluation simple.
+
+**Schemas are enforced twice.** The API is asked for JSON of the right shape, and the answer is still
+validated here, including number ranges, which the API does not enforce. An unfinished or refused
+answer counts as invalid. So does citing a policy section that was not provided.
+
+**Customer text travels as JSON in the user message,** never in the instructions. The prompt also says
+it has no authority, but the real protection is that no model output contains an amount or an outcome.
+
+**The model sees the agent's questions too.** Without them, an answer such as "Yes" means nothing.
+
+**Policy search runs locally.** A small open embedding model (bge-small-en-v1.5) is built into the
+image at a pinned revision. A dozen sections fit in memory, so there is no vector database. The five
+closest sections go to the model.
+
+**Policy search cannot change a decision.** The rules engine always applies every rule. A missed
+section only gives the model less context. One miss is recorded as an expected failure in the tests:
+a question about a second refund does not find section 2.4.
+
+**Most tests skip the embedding model** and pass the whole policy, because loading it in hundreds of
+short-lived workers would be slow. The ten cases and the search tests use it.
+
+**The ten cases run twice.** Offline, a scripted reader supplies the correct reading, which proves
+that the expected outcomes follow from the rules. `make cases` lets Claude do the reading.

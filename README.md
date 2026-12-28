@@ -3,10 +3,11 @@
 Handles a customer's refund request from message to outcome. The goal: the process can be
 killed at any point and no refund is ever paid twice.
 
-**Status:** milestone 4 of 9. Tickets go from message to outcome and survive crashes at every step.
-The language model is still a keyword-matching stand-in, and reviewers cannot approve yet.
+**Status:** milestone 5 of 9. Tickets go from message to outcome and survive crashes at every step.
+Claude can read the messages and write the replies. Reviewers cannot approve yet.
 
-Everything runs locally with fictional data. No real payment provider is involved.
+Everything runs locally with fictional data, except calls to the language model if you turn it on. No
+real payment provider is involved.
 
 ## Run it
 
@@ -21,11 +22,35 @@ This writes random passwords and login tokens to `.env`, then starts PostgreSQL,
 containers. Log in to the API with a token from `.env`: there is one per customer and one for the
 reviewer. This is a demo login, not real authentication.
 
+### With a real model
+
+By default a free keyword-matching fake stands in for the language model. It only understands
+messages like `My mug from order 1001 arrived broken.` To use Claude, set these in `.env` and run
+`make up` again:
+
+```
+MODEL_PROVIDER=anthropic
+ANTHROPIC_API_KEY=<your key>
+```
+
+Customer messages are then sent to Anthropic, and each call costs money. `MODEL_NAME` is optional;
+[claude.py](src/refund_agent/app/claude.py) lists the choices and their prices. Tokens, latency and
+cost of every call are stored in `app.model_calls`.
+
+## Test it
+
 ```bash
 make test
 ```
 
-The tests include 500 tickets handled by workers that are killed at random points.
+The tests are free and include 500 tickets handled by workers that are killed at random points.
+
+```bash
+make cases
+```
+
+This runs [ten hand-written cases](tests/cases.py) with Claude, prints each result and reply, and ends
+with the total cost. It needs the API key above.
 
 To watch a worker die right after a payment, set a crash point from
 [crash.py](src/refund_agent/app/crash.py), open a ticket, then start normally again:
